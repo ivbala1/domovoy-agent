@@ -221,3 +221,18 @@ def flock(path: Path, wait: float | None = None, *, poll: float = 0.1) -> Iterat
             yield
         finally:
             fcntl.flock(f, fcntl.LOCK_UN)
+
+
+@contextlib.contextmanager
+def try_lock(path: Path) -> Iterator[bool]:
+    """Одна попытка замка: True взят, False занят другим прогоном. Замок берётся
+    отдельно от тела: TimeoutError изнутри тела (ETIMEDOUT записи) не выдаётся
+    за занятый замок (ревью 18.11.2026)."""
+    held = contextlib.ExitStack()
+    try:
+        held.enter_context(flock(path, 0))
+    except TimeoutError:
+        yield False
+        return
+    with held:
+        yield True

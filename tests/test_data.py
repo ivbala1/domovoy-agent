@@ -171,6 +171,24 @@ class RulesWallTests(DataWriteTests):
         self.assertFalse((self.root / "prompt.md").exists())
         self.assertIn("Формат строки.", self.zhdet.read_text(encoding="utf-8"))
 
+    def test_bot_run_writes_week_goals_in_body(self) -> None:
+        # Цели недели ран бота пишет в раздел «## Цели» тела файла; шапку (правила) не трогает.
+        nedelya = self.root / "data" / "nedelya.md"
+        old_file = "# Неделя\n\nФормат намерений.\n\n- пн | дело | сам | [ ]\n"   # до раздела «## Цели»
+        new_file = "# Неделя\n\nФормат намерений.\n\n- пн | дело | сам | [ ]\n\n## Цели\n\n"
+        for base, old, new in (
+                (old_file, "- пн | дело | сам | [ ]\n", "## Цели\n\nЦели Ивана (15.11): деньги на счёте, бассейн\n\n- пн | дело | сам | [ ]\n"),
+                (new_file, "## Цели\n\n", "## Цели\n\nЦели Ивана (15.11): бассейн\n")):
+            with self.subTest(base=base), self.bot():
+                nedelya.write_text(base, encoding="utf-8")
+                self.run_cmd("edit", "data/nedelya.md", _edit(old, new))
+                self.assertIn("Цели Ивана (15.11)", nedelya.read_text(encoding="utf-8"))
+        for old, new in (("Формат намерений.\n", "Формат намерений.\nЦели Ивана (15.11): бассейн\n"),
+                         ("Формат намерений.\n", "Каждое утро весь список.\n")):
+            with self.subTest(new=new), self.bot(), self.assertRaises(data.Refused):
+                nedelya.write_text(new_file, encoding="utf-8")
+                self.run_cmd("edit", "data/nedelya.md", _edit(old, new))
+
     def test_bot_run_updates_key_value_and_json_data(self) -> None:
         pakety = self.root / "data" / "pakety.md"
         pakety.write_text("# Пакеты\n\nСроки пакетов.\n\nСвязь до: 2026-11-13\nЗвонки до: 2026-11-20\n", encoding="utf-8")

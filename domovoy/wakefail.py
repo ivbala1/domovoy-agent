@@ -23,8 +23,8 @@ from .statefile import flock, read_json, write_json
 FAILED_FILE = STATE_ROOT / "wake" / "failed.json"
 
 
-# Чтение, правка и запись failed.json под замком: участников пять (wake, avia,
-# interview, сторож, юнит OnFailure), без замка новый сбой мог пропасть.
+# Чтение, правка и запись failed.json под замком: участников шесть (wake, avia,
+# comets, interview, сторож, юнит OnFailure), без замка новый сбой мог пропасть.
 LOCK_WAIT_SEC = 10
 
 
@@ -79,6 +79,8 @@ UNITS = {
     "domovoy-search-day.service": ("search_day", "Поиск днём"),
     # Сторож цены билетов (05.11.2026): календарь цен не ответил или наряд не принят.
     "domovoy-avia.service": ("avia", "Сторож цены билетов"),
+    # Яркие кометы (18.11.2026): тот же слот, что пишет сам domovoy.comets.
+    "domovoy-comets.service": ("comets", "Проверка ярких комет"),
 }
 FRESH = timedelta(minutes=15)
 
