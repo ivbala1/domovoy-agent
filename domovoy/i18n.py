@@ -38,14 +38,20 @@ ENV_FILE = Path(__file__).resolve().parents[1] / ".env"
 _override: str | None = None
 
 
+def env_file_value(key: str, path: Path | None = None) -> str:
+    """Значение ключа из .env Домового без правки окружения (нужно раньше
+    load_env(): язык, пояс). Нет файла, ключа, прав или битая кодировка: пусто."""
+    try:
+        from dotenv import dotenv_values
+        return dotenv_values(ENV_FILE if path is None else path).get(key) or ""
+    except (ImportError, OSError, ValueError):
+        return ""
+
+
 @lru_cache(maxsize=1)
 def _env_file_language() -> str:
     """DOMOVOY_LANG из .env Домового; нет файла или ключа, пусто."""
-    try:
-        from dotenv import dotenv_values
-        return dotenv_values(ENV_FILE).get(LANG_ENV) or ""
-    except (ImportError, OSError, ValueError):
-        return ""
+    return env_file_value(LANG_ENV)
 
 
 def language() -> str:

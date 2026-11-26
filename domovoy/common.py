@@ -18,7 +18,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import httpx
 from dotenv import load_dotenv
 
-from .i18n import N_
+from .i18n import N_, env_file_value
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 PROMPT_FILE = REPO_ROOT / "prompt.md"
@@ -39,8 +39,12 @@ STATE_ROOT = Path(os.environ.get("XDG_STATE_HOME", "").strip() or Path.home() / 
 def _system_zone_name() -> str:
     """Имя часового пояса системы (Europe/Berlin) или пустая строка."""
     tz = os.environ.get("TZ", "").strip().lstrip(":")
-    if "/" in tz:
-        return tz
+    if tz:   # имя пояса («Europe/Berlin», «UTC»), если zoneinfo его знает; путь и POSIX-строка нет
+        try:
+            ZoneInfo(tz)
+            return tz
+        except (ZoneInfoNotFoundError, ValueError):
+            pass
     try:
         name = Path("/etc/timezone").read_text(encoding="utf-8").strip()
         if name:
@@ -54,8 +58,13 @@ def _system_zone_name() -> str:
     return target.split("zoneinfo/", 1)[1] if "zoneinfo/" in target else ""
 
 
-def _local_zone() -> ZoneInfo:
-    name = os.environ.get("DOMOVOY_TZ", "").strip() or _system_zone_name()
+def _local_zone(env_file: Path | None = None) -> ZoneInfo:
+    # Пояс нужен при импорте, раньше load_env(): DOMOVOY_TZ из .env читается
+    # здесь же, иначе он не действовал бы нигде (ревизия повторов, шаг 4).
+    env_file = REPO_ROOT / ".env" if env_file is None else env_file
+    name = (os.environ.get("DOMOVOY_TZ", "").strip()
+            or env_file_value("DOMOVOY_TZ", env_file).strip()
+            or _system_zone_name())
     try:
         return ZoneInfo(name or "UTC")
     except (ZoneInfoNotFoundError, ValueError):
