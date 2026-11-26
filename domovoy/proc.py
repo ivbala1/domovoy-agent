@@ -82,7 +82,7 @@ def _stop_group(proc: subprocess.Popen, *, term_first: bool, grace: float) -> No
 def run(
     args: Sequence[str], *, timeout: float, cwd: str | Path | None = None,
     input: str | None = None, env: Mapping[str, str] | None = None,
-    term_first: bool = False, grace: float = 10,
+    term_first: bool = False, grace: float = 10, capture: bool = True,
 ) -> subprocess.CompletedProcess[str]:
     """Как `subprocess.run(args, capture_output=True, text=True, timeout=...)`,
     но в своей группе процессов: на сроке и любом исключении группа
@@ -91,11 +91,14 @@ def run(
     subprocess.TimeoutExpired). Без input stdin закрыт (DEVNULL): процесс не
     ждёт ввода с терминала. Вывод UTF-8, непрочитанные байты заменяются.
     Своя сессия отвязывает процесс от терминала: SIGHUP закрытого терминала
-    до него не доходит, и с ручного запуска он доживает до своего срока."""
+    до него не доходит, и с ручного запуска он доживает до своего срока.
+    capture=False: вывод не перехватывается, идёт туда же, куда вывод
+    вызывающего (журнал службы, не теряется при убийстве); stdout и stderr
+    результата None."""
     proc = subprocess.Popen(
         list(args),
         stdin=subprocess.PIPE if input is not None else subprocess.DEVNULL,
-        stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        stdout=subprocess.PIPE if capture else None, stderr=subprocess.PIPE if capture else None,
         cwd=None if cwd is None else str(cwd),
         env=None if env is None else dict(env),
         text=True, encoding="utf-8", errors="replace",

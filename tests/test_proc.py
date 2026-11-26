@@ -165,6 +165,19 @@ class RunTests(unittest.TestCase):
             r = proc.run(["sh", "-c", "pwd; cat"], timeout=5, cwd=folder, input="привет")
         self.assertEqual(r.stdout.splitlines(), [os.path.realpath(folder), "привет"])
 
+    def test_capture_false_passes_output_through(self) -> None:
+        """avia: вывод wake --job идёт прямо в журнал службы, не в буфер."""
+        with tempfile.TemporaryFile(mode="w+") as out:
+            saved = os.dup(1)
+            try:
+                os.dup2(out.fileno(), 1)
+                r = proc.run(["sh", "-c", "echo насквозь"], timeout=5, capture=False)
+            finally:
+                os.dup2(saved, 1)
+                os.close(saved)
+            out.seek(0)
+            self.assertEqual((r.returncode, r.stdout, r.stderr, out.read()), (0, None, None, "насквозь\n"))
+
     def test_kill_without_term_first_is_immediate(self) -> None:
         start = time.monotonic()
         with self.assertRaises(subprocess.TimeoutExpired):
@@ -225,6 +238,22 @@ class BarrierTests(unittest.TestCase):
             for line in _git_spawns(path.read_text(encoding="utf-8")):
                 found.append(f"{path.relative_to(ROOT)}:{line}")
         self.assertEqual(found, [], "git мимо domovoy.proc.git")
+
+    def test_no_own_subprocess_in_package(self) -> None:
+        """Ревизия повторов, шаг 6: подпроцесс со сроком только через proc.run
+        (своя группа, убийство группы на сроке); claude через oneshot; вход
+        слушателя по QR (ручной, интерактивный) оставлен."""
+        allowed = {"proc.py", "oneshot.py", "listen.py"}
+        found = []
+        for path in sorted((ROOT / "domovoy").rglob("*.py")):
+            if path.name in allowed:
+                continue
+            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+                if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) \
+                        and isinstance(node.func.value, ast.Name) and node.func.value.id == "subprocess" \
+                        and node.func.attr in ("run", "Popen", "call", "check_call", "check_output"):
+                    found.append(f"{path.relative_to(ROOT)}:{node.lineno}")
+        self.assertEqual(found, [], "подпроцесс мимо domovoy.proc.run")
 
 
 if __name__ == "__main__":

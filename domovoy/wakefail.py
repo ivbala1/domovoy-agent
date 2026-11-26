@@ -9,6 +9,7 @@ wake.py за последние минуты уже записал причин�
 """
 from __future__ import annotations
 
+import subprocess
 import sys
 from datetime import datetime, timedelta
 
@@ -46,12 +47,22 @@ def _write_failures(failed: dict[str, dict]) -> None:
     write_json(FAILED_FILE, failed)
 
 
-def note_wake_failure(slot: str, title: str, info: str, when: datetime) -> bool:
-    """False: записать не удалось, вызывающий не должен считать сбой названным."""
+def note_wake_failure(slot: str, title: str, info: str, when: datetime, streak: bool = False) -> bool:
+    """False: записать не удалось, вызывающий не должен считать сбой названным.
+    streak: сбой полосой (юниты из STREAK_UNITS): сторож говорит о нём один
+    раз, повтор того же слота отметку «сказано» сохраняет и молчит."""
     try:
         with _lock():
             failed = wake_failures()
-            failed[slot] = {"at": when.isoformat(timespec="minutes"), "title": title, "info": info[:200]}
+            rec = {"at": when.isoformat(timespec="minutes"), "title": title, "info": info[:200]}
+            if streak:
+                rec["streak"] = True
+                prev = failed.get(slot, {})
+                # Сказано о полосе, а «снова работает» ещё не сказано (юнит
+                # отработал раз и упал снова до прогона сторожа): та же полоса.
+                if prev.get("told") or prev.get("recovered"):
+                    rec["told"] = True
+            failed[slot] = rec
             _write_failures(failed)
     except OSError as e:
         print(f"domovoy.wake: сбой пробуждения не записан: {e}", file=sys.stderr)
@@ -70,6 +81,65 @@ def forget_wake_failures(slots: list[str], told: dict[str, dict] | None = None) 
     except OSError as e:
         print(f"domovoy.wake: сбой пробуждения не снят: {e}", file=sys.stderr)
 
+def mark_told(told: dict[str, dict]) -> None:
+    """Сторож сказал о сбое полосой: запись остаётся с отметкой told, пока юнит
+    не отработает удачно (mark_recovered). told: снимок, о котором сказали.
+    Новый сбой того же слота за время отправки та же полоса. Юнит успел
+    отработать за время отправки (запись снята молча): о сбое уже сказано,
+    поэтому запись становится «снова работает»."""
+    try:
+        with _lock():
+            failed = wake_failures()
+            for s, snap in told.items():
+                if s not in failed:
+                    failed[s] = {"at": datetime.now(TZ).isoformat(timespec="minutes"), "title": snap["title"],
+                                 "info": "", "streak": True, "recovered": True}
+                elif not failed[s].get("recovered"):
+                    failed[s] = {**failed[s], "told": True}
+            _write_failures(failed)
+    except OSError as e:
+        print(f"domovoy.wakefail: отметка «сказано» не записана: {e}", file=sys.stderr)
+
+
+def forget_recovered(told: dict[str, dict]) -> None:
+    """Сторож сказал «снова работает» о снимке told. Запись без изменений
+    снимается; юнит за время отправки снова упал: это новая полоса, о ней
+    ещё не сказано (отметка told снимается)."""
+    try:
+        with _lock():
+            failed = wake_failures()
+            for s, snap in told.items():
+                cur = failed.get(s)
+                # Снимок или новое «снова работает» за время отправки (упал и
+                # отработал снова): Иван услышал, что юнит работает, этого хватит.
+                if cur == snap or (cur and cur.get("recovered")):
+                    del failed[s]
+                elif cur and not cur.get("recovered"):
+                    cur.pop("told", None)
+            _write_failures(failed)
+    except OSError as e:
+        print(f"domovoy.wakefail: «снова работает» не снято: {e}", file=sys.stderr)
+
+
+def mark_recovered(slot: str, when: datetime) -> None:
+    """Юнит полосы отработал удачно. О сбое уже сказали: запись становится
+    «снова работает» (её называет сторож и снимает); не сказали: снимается молча."""
+    try:
+        with _lock():
+            failed = wake_failures()
+            rec = failed.get(slot)
+            if rec is None or rec.get("recovered"):
+                return
+            if rec.get("told"):
+                failed[slot] = {"at": when.isoformat(timespec="minutes"), "title": rec["title"], "info": "",
+                                "streak": True, "recovered": True}
+            else:
+                del failed[slot]
+            _write_failures(failed)
+    except OSError as e:
+        print(f"domovoy.wakefail: восстановление не записано: {e}", file=sys.stderr)
+
+
 # Упавший юнит -> (слот в failed.json, название пробуждения для Ивана).
 UNITS = {
     "domovoy-morning.service": ("morning", "Утро"),
@@ -84,12 +154,75 @@ UNITS = {
     # Ночной снимок хранилища Obsidian (20.11.2026): причина в journalctl юнита.
     "domovoy-vault.service": ("vault", "Ночной коммит хранилища"),
 }
+# Юниты, чей сбой молчал до 27.11.2026 (ревизия повторов, шаг 6): о сбое одно
+# сообщение на полосу, по удачному запуску (ExecStartPost, --ok) строка
+# «снова работает». Интервью проверяется раз в 10 минут: без полосы сторож
+# говорил бы каждый час.
+STREAK_UNITS = {
+    "domovoy-review.service": ("review", "Разбор недели"),
+    "domovoy-interview.service": ("interview", "Напоминания об интервью"),
+    "domovoy-photos.service": ("photos", "Фото дня в дневник"),
+    "domovoy-reflect.service": ("reflect", "Ночная рефлексия"),
+}
+# Result юнита (systemctl show) простыми словами.
+RESULTS = {"exit-code": "завершился с ошибкой", "timeout": "не уложился в срок и остановлен",
+           "signal": "убит сигналом", "core-dump": "упал с дампом памяти",
+           "start-limit-hit": "слишком много перезапусков подряд", "oom-kill": "не хватило памяти"}
 FRESH = timedelta(minutes=15)
+
+
+# Код выхода «не сбой, о нём уже сказано или запуск не нужен» (разбор недели:
+# второй запуск при идущем). Юнит при нём падает, но сторож молчит.
+SKIP_CODE = 75
+
+
+def unit_reason(unit: str) -> tuple[str, str, str]:
+    """(Result, код выхода, причина одной строкой) по свойствам юнита, без
+    текста из его журнала (там может быть чужой текст и секреты)."""
+    from .proc import run   # только stdlib: импорт не упадёт вместе с упавшим
+
+    try:
+        out = run(["systemctl", "--user", "show", unit, "-p", "Result", "-p", "ExecMainStatus"], timeout=10).stdout
+    except (OSError, subprocess.SubprocessError):
+        out = ""
+    props = dict(ln.split("=", 1) for ln in out.splitlines() if "=" in ln)
+    result, status = props.get("Result", ""), props.get("ExecMainStatus", "")
+    why = RESULTS.get(result, f"сбой ({result})" if result else "сбой")
+    if result == "exit-code" and status not in ("", "0"):
+        why += f", код {status}"
+    return result, status, f"{why} (journalctl --user -u {unit})"
 
 
 def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
+    if args[:1] == ["--ok"]:
+        # ExecStartPost юнита полосы: идёт только после удачного ExecStart.
+        # Код всегда 0: сбой здесь не должен ронять отработавший юнит.
+        unit = args[1] if len(args) > 1 else ""
+        if unit in STREAK_UNITS:
+            mark_recovered(STREAK_UNITS[unit][0], datetime.now(TZ))
+        else:
+            print(f"domovoy.wakefail: --ok: неизвестный юнит «{unit}»", file=sys.stderr)
+        return 0
     unit = args[0] if args else ""
+    if unit in STREAK_UNITS:
+        slot, title = STREAK_UNITS[unit]
+        result, status, why = unit_reason(unit)
+        if result == "success":
+            # Обработчик опоздал, следующий запуск уже удачен.
+            print(f"domovoy.wakefail: {slot}: юнит уже отработал удачно")
+            return 0
+        if result == "exit-code" and status == str(SKIP_CODE):
+            print(f"domovoy.wakefail: {slot}: код {SKIP_CODE}, не сбой")
+            return 0
+        if result == "start-limit-hit" and not wake_failures().get(slot, {"recovered": True}).get("recovered"):
+            # Отказ по пределу после серии сбоев: настоящая причина уже записана.
+            print(f"domovoy.wakefail: {slot}: предел перезапусков, причина прежняя")
+            return 0
+        if not note_wake_failure(slot, title, why, datetime.now(TZ), streak=True):
+            return 1
+        print(f"domovoy.wakefail: {slot}: сбой записан")
+        return 0
     if unit not in UNITS:
         print(f"domovoy.wakefail: неизвестный юнит «{unit}»", file=sys.stderr)
         return 1
