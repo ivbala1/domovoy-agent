@@ -68,7 +68,7 @@ def _watch_journal_in_tmp(tmp_path, monkeypatch):
 @pytest.fixture(autouse=True)
 def _wake_state_in_tmp(tmp_path, monkeypatch):
     """Недошедшие пробуждения (аудит 11.2026) пишутся во временный каталог."""
-    from domovoy import wake, wakefail
+    from domovoy import wakefail
     monkeypatch.setattr(wakefail, "FAILED_FILE", tmp_path / "wake" / "failed.json")
 
 

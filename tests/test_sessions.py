@@ -513,7 +513,6 @@ class ClientBoundaryTests(unittest.TestCase):
         state = self.pin("sess-client", "acme")
         personal = self.home / "src"
         personal.mkdir(parents=True, exist_ok=True)
-        self.assertEqual(sessions.pinned_scope("sess-client", state), "acme")
         self.assertIn("закреплена за проектом acme", sessions.refusal("sess-client", personal, state))
 
     def test_broken_pin_reads_empty_and_stays(self):

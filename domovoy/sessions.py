@@ -390,13 +390,6 @@ def pin_record(session_id: str, state_dir: Path | None = None) -> dict:
     return read_json(path, {}, quarantine=False)
 
 
-def pinned_scope(session_id: str, state_dir: Path | None = None) -> str:
-    """За каким проектом роутер памяти закрепил сессию. '' если записи нет
-    или она не читается."""
-    scope = pin_record(session_id, state_dir).get("scope")
-    return scope if isinstance(scope, str) else ""
-
-
 # Откуда агент передаёт идентификатор своей сессии командам. У Codex это
 # CODEX_THREAD_ID (и CODEX_SESSION_ID с тем же значением), его же хук роутера
 # получает как session_id (проверено 11.10.2026 на Codex 0.162.0). Без них

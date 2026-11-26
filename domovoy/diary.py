@@ -585,12 +585,6 @@ def week_file(monday: date) -> str:
     return f"{year}-W{week:02d}.md"
 
 
-def last_week(today: date) -> tuple[date, str]:
-    """(понедельник прошлой недели, имя её файла сводки)."""
-    monday = today - timedelta(days=today.weekday() + 7)
-    return monday, week_file(monday)
-
-
 def rollup_done(diary_dir: Path, monday: date) -> bool:
     try:
         return (diary_dir / "_Роллапы" / week_file(monday)).stat().st_size >= ROLLUP_MIN_BYTES

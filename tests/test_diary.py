@@ -575,10 +575,6 @@ class FeedAndStatusTests(VaultCase):
         self._day("2026-10-04", body="<!-- machine:photos v1 -->\n📷 3 кадр(ов)\n<!-- /machine:photos -->\n")
         self.assertNotIn("руками", self.run_cli("status", "--days", "1")[1])
 
-    def test_last_week_on_monday_is_the_week_just_ended(self):
-        monday, name = diary.last_week(date(2026, 10, 5))
-        self.assertEqual((monday, name), (date(2026, 9, 28), "2026-W40.md"))
-
 
 class FrontmatterListTests(unittest.TestCase):
     DAY = "---\ntype: day\nлюди: []\nместа: []\n---\nтекст\n"

@@ -23,8 +23,6 @@ Exit-коды: 0 тихо или успех, 1 ошибка конфига ил�
 from __future__ import annotations
 
 import argparse
-import json
-import os
 import re
 import sys
 from pathlib import Path
@@ -38,7 +36,6 @@ from .common import (
     EXPIRED,
     JOURNAL_DIR,
     PROMPT_FILE,
-    STATE_ROOT,
     TZ,
     WEEKDAYS_RU,
     WORKSHOP_FILE,
