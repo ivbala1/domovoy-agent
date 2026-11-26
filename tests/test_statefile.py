@@ -440,3 +440,10 @@ def test_review_run_lock_is_single(tmp_path):
     again = review._run_lock(tmp_path)
     assert again is not None
     again.close()
+
+
+def test_stamped_reads_time_and_text():
+    from domovoy.statefile import stamped
+    at, text = stamped("2026-11-28T12:00:00+04:00 отправлено 28.11 10:03")
+    assert at is not None and at.hour == 12 and text == "отправлено 28.11 10:03"
+    assert stamped(None) == (None, "") and stamped("мусор x") == (None, "")

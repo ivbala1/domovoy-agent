@@ -208,12 +208,13 @@ def run(cmd: str, rel: str, stdin: str, root: Path = REPO_ROOT, lock=None) -> st
     return _update(rel, change, root, lock)
 
 
-def update(rel: str, transform, root: Path = REPO_ROOT) -> None:
-    """Обновить существующие данные. Чтение и проверка повтора под общим замком."""
+def update(rel: str, transform, root: Path = REPO_ROOT, create: bool = False) -> None:
+    """Обновить данные. Чтение и проверка повтора под общим замком. create:
+    файла нет, transform получает пустой текст (иначе отказ)."""
     def change(current: str | None) -> tuple[str, None]:
-        if current is None:
+        if current is None and not create:
             raise Refused(f"domovoy.data: {rel} нет")
-        return transform(current), None
+        return transform(current or ""), None
 
     _update(rel, change, root)
 

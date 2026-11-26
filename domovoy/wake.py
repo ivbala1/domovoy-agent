@@ -38,13 +38,13 @@ from .common import (
     PROMPT_FILE,
     TZ,
     WEEKDAYS_RU,
-    WORKSHOP_FILE,
     ConfigError,
     bot_endpoint,
     load_env,
     post_event,
     read_target,
     read_workshop_target,
+    workshop_note,
 )
 
 # Окна утра и вечера с планового часа таймера, а не раньше (аудит 11.2026):
@@ -199,12 +199,6 @@ NO_PART_WINDOWS = (((5, 0), (8, 0)), ((13, 30), (15, 30)))
 def _part_blocked(now: datetime) -> bool:
     hm = (now.hour, now.minute)
     return any(start <= hm < end for start, end in NO_PART_WINDOWS)
-
-
-def workshop_note() -> str:
-    return _("Ты в мастерской Домового: сначала прочитай {workshop_file} (правила мастерской, "
-             "модели субагентов), из {prompt_file} ядро и нужные наряду разделы.").format(
-        workshop_file=WORKSHOP_FILE, prompt_file=PROMPT_FILE)
 
 
 def _post_job(args: argparse.Namespace, workshop: tuple[int, int] | None) -> int:

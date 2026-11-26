@@ -34,7 +34,9 @@ _KEY = re.compile(r"[^\s|#`-][^:|`\n]{0,30}: \S+\s*$")   # строка данн
 RULE_FILES = ("data/popravki.md", "workshop.md", "diary.md", "domovoy/watch_rules.md")
 # Тексты событий для модели: функции, чьи строки уходят в событие, или (None)
 # все строки в _() модуля.
-EVENT_FUNCS = {"domovoy/wake.py": ("build_prompt", "workshop_note", "app_note", "sync_warning"),
+EVENT_FUNCS = {"domovoy/wake.py": ("build_prompt", "app_note", "sync_warning"),
+               "domovoy/common.py": ("workshop_note",),
+               "domovoy/poruch.py": ("payload",),
                "domovoy/watch.py": ("build_agent_prompt",),
                "domovoy/listen.py": ("bare_prompt",),
                "domovoy/interview.py": ("payload",),

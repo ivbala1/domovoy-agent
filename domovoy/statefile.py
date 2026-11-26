@@ -102,6 +102,17 @@ def write_json(path: Path, obj, *, indent: int | None = None, sort_keys: bool = 
                         mode=mode, fsync=fsync)
 
 
+def stamped(value: str | None) -> tuple[datetime | None, str]:
+    """Значение отметки «ISO-время текст» (interview, poruch): время держит
+    запись в чистке состояния, текст это итог или причина сбоя. Не разобрано:
+    (None, "")."""
+    head, _sp, rest = (value or "").partition(" ")
+    try:
+        return datetime.fromisoformat(head), rest
+    except ValueError:
+        return None, ""
+
+
 def set_aside(path: Path, why: str) -> Path | None:
     """Отложить битый файл рядом как «<имя>.corrupt-<время UTC>» и сказать в
     stderr. Старше CORRUPT_KEEP копий убираются. Ответ: куда отложен, None

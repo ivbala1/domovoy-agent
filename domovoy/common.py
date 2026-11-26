@@ -18,7 +18,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import httpx
 from dotenv import load_dotenv
 
-from .i18n import N_, env_file_value
+from .i18n import N_, _, env_file_value
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 PROMPT_FILE = REPO_ROOT / "prompt.md"
@@ -134,6 +134,13 @@ def read_workshop_target() -> tuple[int, int] | None:
     if chat_id == 0 or thread_id <= 0:
         raise ConfigError("DOMOVOY_WORKSHOP_CHAT_ID/DOMOVOY_WORKSHOP_THREAD_ID недопустимы")
     return chat_id, thread_id
+
+
+def workshop_note() -> str:
+    """Начало события мастерской: наряд из лички, подготовка, поиск, поручение."""
+    return _("Ты в мастерской Домового: сначала прочитай {workshop_file} (правила мастерской, "
+             "модели субагентов), из {prompt_file} ядро и нужные наряду разделы.").format(
+        workshop_file=WORKSHOP_FILE, prompt_file=PROMPT_FILE)
 
 
 def bot_endpoint() -> tuple[str, str]:

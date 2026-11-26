@@ -22,10 +22,12 @@ from .statefile import flock, read_json, write_json
 # ближайший прогон сторожа (watch.wake_failure_notice), удачное пробуждение
 # того же слота его снимает. {слот: {"at": ISO, "title": ..., "info": ...}}
 FAILED_FILE = STATE_ROOT / "wake" / "failed.json"
+# Причина пропуска окна, когда попыток отправки не было (interview, poruch).
+SLEPT = "ни одной попытки в окне: ПК спал или был выключен, таймер стоял или строка пришла после окна"
 
 
-# Чтение, правка и запись failed.json под замком: участников шесть (wake, avia,
-# comets, interview, сторож, юнит OnFailure), без замка новый сбой мог пропасть.
+# Чтение, правка и запись failed.json под замком: участников семь (wake, avia,
+# comets, interview, poruch, сторож, юнит OnFailure), без замка новый сбой мог пропасть.
 LOCK_WAIT_SEC = 10
 
 
@@ -163,6 +165,8 @@ STREAK_UNITS = {
     "domovoy-interview.service": ("interview", "Напоминания об интервью"),
     "domovoy-photos.service": ("photos", "Фото дня в дневник"),
     "domovoy-reflect.service": ("reflect", "Ночная рефлексия"),
+    # Поручения на время (27.11.2026): таймер раз в 10 минут, как интервью.
+    "domovoy-poruch.service": ("poruch", "Поручения на время"),
 }
 # Result юнита (systemctl show) простыми словами.
 RESULTS = {"exit-code": "завершился с ошибкой", "timeout": "не уложился в срок и остановлен",

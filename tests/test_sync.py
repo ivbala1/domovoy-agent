@@ -745,6 +745,7 @@ class SyncTests(unittest.TestCase):
         from domovoy import wake
         real_run = sync.run_detailed
         with patch.dict(os.environ, {"DOMOVOY_CHAT_ID": "183"}), patch.object(wake, "load_env"), \
+                patch.object(wake, "collected_note", return_value=""), \
                 patch.object(sync, "REPO_ROOT", self.a), \
                 patch.object(sync, "run_detailed", lambda **kw: real_run(self.a, **kw)), \
                 patch.object(wake, "post_event", return_value=(True, "ok")) as post:

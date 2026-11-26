@@ -9,6 +9,9 @@ import os
 # вычисляется при импорте common из системного или DOMOVOY_TZ.
 os.environ.setdefault("DOMOVOY_TZ", "Asia/Dubai")
 
+import errno  # noqa: E402
+import socket  # noqa: E402
+
 import pytest  # noqa: E402
 
 from domovoy import diary, i18n, journal, sync  # noqa: E402
@@ -63,6 +66,10 @@ def _watch_journal_in_tmp(tmp_path, monkeypatch):
     monkeypatch.setattr(watch.sources, "YANDEX_ENV", tmp_path / "yandex-env")
     monkeypatch.delenv("YANDEX_USER", raising=False)
     monkeypatch.delenv("YANDEX_APP_PASSWORD", raising=False)
+    # Пониженный порог из окружения отправил бы уведомления тестов сторожа
+    # (разбор 27.11.2026): тесты порогов ставят их сами.
+    for name in ("DOMOVOY_WATCH_THRESHOLD", "DOMOVOY_LISTEN_THRESHOLD", "DOMOVOY_REJECT_THRESHOLD"):
+        monkeypatch.delenv(name, raising=False)
 
 
 @pytest.fixture(autouse=True)
@@ -84,3 +91,39 @@ def _sync_state_in_tmp(tmp_path, monkeypatch):
     """Строка сторожа в журнал берёт замок синхронизации (ревью 11.10.2026):
     в тестах его файл во временном каталоге, а не в живом состоянии."""
     monkeypatch.setattr(sync, "STATE_DIR", tmp_path / "sync")
+
+
+@pytest.fixture(autouse=True)
+def _no_network():
+    """Тесты не ходят в сеть, в том числе на живой порт бота 127.0.0.1:8788:
+    тест сторожа без подмены post_event слал живому боту событие с chat_id=1,
+    в клоне с настоящим ключом его разбудил бы и верный чат (разбор 27.11.2026).
+    Соединение по IP получает отказ ECONNREFUSED, а тест падает после конца
+    со списком адресов, даже если код проглотил ошибку. Своя подмена, а не
+    monkeypatch теста: monkeypatch.undo() в тесте не снимает преграду."""
+    tried = []
+    real_connect = socket.socket.connect
+    real_connect_ex = socket.socket.connect_ex
+
+    def blocked(sock, address) -> bool:
+        if sock.family in (socket.AF_INET, socket.AF_INET6):
+            tried.append(address)
+            return True
+        return False
+
+    def connect(sock, address):
+        if blocked(sock, address):
+            raise ConnectionRefusedError(errno.ECONNREFUSED, f"тест пошёл в сеть: {address}")
+        return real_connect(sock, address)
+
+    def connect_ex(sock, address):
+        if blocked(sock, address):
+            return errno.ECONNREFUSED
+        return real_connect_ex(sock, address)
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(socket.socket, "connect", connect)
+        mp.setattr(socket.socket, "connect_ex", connect_ex)
+        yield
+    if tried:
+        pytest.fail(f"тест пытался соединиться по сети: {tried}")
