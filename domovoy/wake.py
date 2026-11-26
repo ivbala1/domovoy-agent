@@ -25,6 +25,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 from pathlib import Path
 from datetime import date, datetime
@@ -188,6 +189,19 @@ def collected_note(slot: str, today: date) -> str:
 
 
 BRIEF_LIMIT = 6000
+# Продолжение наряда частями (решение Ивана 26.11.2026, простой путь вместо
+# цепочки в боте): агент сам ставит следующую часть до предела 90 минут.
+MAX_PARTS = 3
+JOB_NAME_RE = re.compile(r"[A-Za-z0-9-]{1,60}")
+# Часть может ждать в очереди темы до 90 минут конца предыдущей. Ставить её
+# нельзя там, где она задержит запуски по таймерам: подготовку 06:30 (срок
+# старта 07:00), поиск 07:30 (08:00) и поиск днём 15:00 (15:30).
+NO_PART_WINDOWS = (((5, 0), (8, 0)), ((13, 30), (15, 30)))
+
+
+def _part_blocked(now: datetime) -> bool:
+    hm = (now.hour, now.minute)
+    return any(start <= hm < end for start, end in NO_PART_WINDOWS)
 
 
 def workshop_note() -> str:
@@ -217,13 +231,39 @@ def _post_job(args: argparse.Namespace, workshop: tuple[int, int] | None) -> int
         print(f"domovoy.wake: наряд длиннее {BRIEF_LIMIT} знаков, сократи (чужую переписку ссылкой)",
               file=sys.stderr)
         return 1
+    if args.name and not JOB_NAME_RE.fullmatch(args.name):
+        print("domovoy.wake: --name только латиница, цифры и дефис, до 60 знаков", file=sys.stderr)
+        return 1
+    if args.part > 1 and not args.name:
+        print("domovoy.wake: для --part нужен --name наряда", file=sys.stderr)
+        return 1
+    if args.part < 1:
+        print("domovoy.wake: --part начинается с 1", file=sys.stderr)
+        return 1
+    if args.part > MAX_PARTS:
+        print(f"domovoy.wake: частей не больше {MAX_PARTS}: остаток строкой в итоге", file=sys.stderr)
+        return 1
+    if args.part > 1 and not args.force and _part_blocked(datetime.now(TZ)):
+        print("domovoy.wake: сейчас часть задержала бы подготовку или поиск: остаток строкой в итоге",
+              file=sys.stderr)
+        return 1
     chat_id, thread_id = workshop
     first = " ".join(brief.splitlines()[0].split())[:50]
     title = _("Наряд: {first}").format(first=first)
+    if args.part > 1:
+        title = _("{title} (часть {part})").format(title=title, part=args.part)
     prompt = _("[Наряд мастерской] {note}\n\nНаряд:\n{brief}").format(note=workshop_note(), brief=brief)
+    if args.name:
+        # Номер части агенту виден только здесь: заголовок события ему не приходит.
+        prompt += "\n\n" + _("Наряд «{name}», часть {part} из {max}: следующую ставь с --name {name} "
+                               "--part {next}.").format(name=args.name, part=args.part, max=MAX_PARTS,
+                                                       next=args.part + 1)
     payload = {"source": _("Домовой"), "title": title, "text": "", "wake": True, "prompt": prompt,
                "chat_id": chat_id, "thread_id": thread_id, "fresh": True, "silent": True,
                "notice": False, "expires_in": 24 * 3600}
+    if args.name:
+        # Ключ отсекает повтор той же части в боте: агент мог позвать дважды.
+        payload["key"] = f"workshop:{args.name}:p{args.part}"
     if args.dry_run:
         print(f"[dry-run] chat={chat_id} thread={thread_id}\n{title}\n{prompt}")
         return 0
@@ -231,6 +271,11 @@ def _post_job(args: argparse.Namespace, workshop: tuple[int, int] | None) -> int
     ok, info = post_event(url, secret, payload)
     if not ok:
         print(f"domovoy.wake: наряд не принят: {info}", file=sys.stderr)
+        return 1
+    if args.name and '"duplicate"' in info:
+        # Бот помнит ключ 8 суток после рана и молча не будит второй раз.
+        print("domovoy.wake: эта часть наряда уже ставилась за последние 8 суток, ран не начнётся; "
+              "новый наряд ставь под другим именем", file=sys.stderr)
         return 1
     print("domovoy.wake: наряд принят мастерской")
     return 0
@@ -324,6 +369,8 @@ def main(argv: list[str] | None = None) -> int:
     g.add_argument("--job", action="store_const", const="job", dest="slot",
                    help="наряд мастерской: текст из --brief-file (проект 22.10.2026)")
     parser.add_argument("--brief-file", default="", help="файл с нарядом для --job")
+    parser.add_argument("--name", default="", help="имя наряда для --job (как у файлов в jobs/)")
+    parser.add_argument("--part", type=int, default=1, help=f"номер части наряда для --job, до {MAX_PARTS}")
     parser.add_argument("--dry-run", action="store_true", help="показать событие, не слать и git не трогать")
     parser.add_argument("--force", action="store_true", help="игнорировать окно времени")
     parser.add_argument("--day", default="", help="дата ГГГГ-ММ-ДД вместо сегодняшней (ручной запуск)")

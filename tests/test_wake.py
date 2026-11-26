@@ -605,6 +605,37 @@ class WorkshopWakeTests(unittest.TestCase):
                                    DOMOVOY_WORKSHOP_CHAT_ID="-100", DOMOVOY_WORKSHOP_THREAD_ID="77")
             self.assertEqual(code, 1)
 
+    def test_job_parts(self):
+        """Части наряда (решение Ивана 26.11.2026): ключ от повтора, не больше
+        трёх частей, продолжение не задерживает подготовку и поиски."""
+        ws = {"DOMOVOY_WORKSHOP_CHAT_ID": "-100", "DOMOVOY_WORKSHOP_THREAD_ID": "77"}
+        with tempfile.TemporaryDirectory() as d:
+            brief = Path(d) / "job.md"
+            brief.write_text("Разбор почты, часть 2", encoding="utf-8")
+            with patch.object(wake, "datetime") as dt:
+                dt.now.return_value = _at(11, 0)
+                code, post = self._run(["--job", "--brief-file", str(brief), "--name", "mail-1", "--part", "2"], **ws)
+                payload = post.call_args.args[2]
+                self.assertEqual((code, payload["key"]), (0, "workshop:mail-1:p2"))
+                self.assertIn("(часть 2)", payload["title"])
+                self.assertIn("--name mail-1 --part 3", payload["prompt"])
+                with patch.dict(os.environ, _env(DOMOVOY_CHAT_ID="183", **ws), clear=True), \
+                        patch.object(wake, "load_env"), \
+                        patch.object(wake, "post_event", return_value=(True, '{"ok": true, "duplicate": true}')):
+                    self.assertEqual(wake.main(["--job", "--brief-file", str(brief), "--name", "mail-1"]), 1)
+                for argv in (["--part", "2"], ["--name", "mail-1", "--part", "4"], ["--name", "mail-1", "--part", "0"],
+                             ["--name", "почта", "--part", "2"]):
+                    code, post = self._run(["--job", "--brief-file", str(brief), *argv], **ws)
+                    self.assertEqual(code, 1)
+                    post.assert_not_called()
+                for h, m in ((5, 0), (7, 59), (14, 0)):
+                    dt.now.return_value = _at(h, m)
+                    code, post = self._run(["--job", "--brief-file", str(brief), "--name", "mail-1", "--part", "2"], **ws)
+                    self.assertEqual(code, 1)
+                    post.assert_not_called()
+                code, post = self._run(["--job", "--brief-file", str(brief), "--name", "mail-1"], **ws)
+                self.assertEqual((code, post.call_args.args[2]["key"]), (0, "workshop:mail-1:p1"))
+
     def test_prep_goes_to_workshop_quiet_with_deadline(self):
         """Подготовка 06:30 (решение Ивана 03.11.2026): мастерская, свежая сессия,
         без звука и карточки, срок старта 07:00, чтобы не задержать поиск 07:30."""

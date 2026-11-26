@@ -189,12 +189,39 @@ def check_rules(root: Path, path: Path, current: str, new: str) -> None:
 
 def run(cmd: str, rel: str, stdin: str, root: Path = REPO_ROOT, lock=None) -> str:
     """Одна запись под замком. Отдаёт строку итога, при отказе Refused."""
-    from . import sync
-
-    resolve(rel, root)
     blocks = parse_blocks(stdin) if cmd == "edit" else None
     if cmd == "append" and not stdin.strip():
         raise Refused("domovoy.data: пустой текст для дописывания")
+
+    def change(current: str | None) -> tuple[str, str]:
+        if cmd == "append":
+            created = current is None
+            current = current or ""
+            nl = "\r\n" if "\r\n" in current else "\n"
+            sep = "" if not current or current.endswith("\n") else nl
+            body = stdin.rstrip("\r\n").replace("\r\n", "\n").replace("\n", nl)
+            return current + sep + body + nl, f"{'создан новый файл и дописано' if created else 'дописано'}: {rel}"
+        if current is None:
+            raise Refused(f"domovoy.data: {rel} нет, для нового файла есть append")
+        return apply_edit(current, blocks), f"заменено: {rel}, блоков {len(blocks)}"
+
+    return _update(rel, change, root, lock)
+
+
+def update(rel: str, transform, root: Path = REPO_ROOT) -> None:
+    """Обновить существующие данные. Чтение и проверка повтора под общим замком."""
+    def change(current: str | None) -> tuple[str, None]:
+        if current is None:
+            raise Refused(f"domovoy.data: {rel} нет")
+        return transform(current), None
+
+    _update(rel, change, root)
+
+
+def _update(rel: str, change, root: Path, lock=None):
+    from . import sync
+
+    resolve(rel, root)
     with (lock or sync.data_lock)() as locked:
         if not locked:
             raise Refused("domovoy.data: замок синхронизации занят, ничего не записано; "
@@ -207,23 +234,12 @@ def run(cmd: str, rel: str, stdin: str, root: Path = REPO_ROOT, lock=None) -> st
         path = resolve(rel, root)
         if not path.parent.is_dir():
             raise Refused(f"domovoy.data: нет каталога {path.parent.name}, проверь путь; ничего не записано")
-        if cmd == "append":
-            created = not path.exists()
-            current = "" if created else _read(path)
-            nl = "\r\n" if "\r\n" in current else "\n"
-            sep = "" if not current or current.endswith("\n") else nl
-            body = stdin.rstrip("\r\n").replace("\r\n", "\n").replace("\n", nl)
-            new = current + sep + body + nl
-            check_rules(root.resolve(), path, current, new)
+        current = _read(path) if path.exists() else None
+        new, result = change(current)
+        check_rules(root.resolve(), path, current or "", new)
+        if new != current:
             _write(path, new)
-            return f"{'создан новый файл и дописано' if created else 'дописано'}: {rel}"
-        if not path.exists():
-            raise Refused(f"domovoy.data: {rel} нет, для нового файла есть append")
-        current = _read(path)
-        new = apply_edit(current, blocks)
-        check_rules(root.resolve(), path, current, new)
-        _write(path, new)
-        return f"заменено: {rel}, блоков {len(blocks)}"
+        return result
 
 
 def main(argv: list[str] | None = None) -> int:

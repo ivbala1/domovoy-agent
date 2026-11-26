@@ -77,7 +77,10 @@ class DataWriteTests(unittest.TestCase):
         (self.root / "data" / "link.md").symlink_to(self.root / "README.md")
         with self.assertRaises(data.Refused):
             self.run_cmd("append", "data/link.md", "x")
-        self.run_cmd("append", "prompt.md", "x")
+        # Настольная сессия: в ране бота (CLAUDE_TG_CHAT_KEY) prompt.md закрыт.
+        with mock.patch.dict(os.environ):
+            os.environ.pop("CLAUDE_TG_CHAT_KEY", None)
+            self.run_cmd("append", "prompt.md", "x")
 
     def test_busy_lock_writes_nothing(self) -> None:
         before = self.table.read_text(encoding="utf-8")
@@ -171,6 +174,15 @@ class RulesWallTests(DataWriteTests):
         self.assertFalse((self.root / "prompt.md").exists())
         self.assertIn("Формат строки.", self.zhdet.read_text(encoding="utf-8"))
 
+    def test_bot_edit_same_rule_text_is_still_refused(self) -> None:
+        path = self.root / "prompt.md"
+        original = "Строка правила.\n"
+        path.write_text(original, encoding="utf-8")
+        same = _edit(original, original)
+        with self.bot(), self.assertRaisesRegex(data.Refused, "тексты правил"):
+            self.run_cmd("edit", "prompt.md", same)
+        self.assertEqual(path.read_text(encoding="utf-8"), original)
+
     def test_bot_run_writes_week_goals_in_body(self) -> None:
         # Цели недели ран бота пишет в раздел «## Цели» тела файла; шапку (правила) не трогает.
         nedelya = self.root / "data" / "nedelya.md"
@@ -215,8 +227,8 @@ class RulesWallTests(DataWriteTests):
         self.assertIn("Поправка Ивана", str(cm.exception))
 
     def test_total_wall_refuses_growth_allows_shrink(self) -> None:
-        os.environ.pop("CLAUDE_TG_CHAT_KEY", None)
-        with mock.patch.object(pp, "RULES_MAX_BYTES", 200):
+        with mock.patch.dict(os.environ), mock.patch.object(pp, "RULES_MAX_BYTES", 200):
+            os.environ.pop("CLAUDE_TG_CHAT_KEY", None)
             (self.root / "diary.md").write_text("д" * 150, encoding="utf-8")
             with self.assertRaises(data.Refused):
                 self.run_cmd("append", "diary.md", "ещё правило")

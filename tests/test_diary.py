@@ -967,6 +967,249 @@ class CommitTests(VaultCase):
                       self._git("-c", "core.quotePath=false", "show", "--name-only", "--format=", "HEAD"))
         self.assertEqual(self._git("status", "--porcelain"), "")
 
+    def test_big_attachment_is_named_and_left_out_but_day_is_committed(self):
+        """BACKLOG, ревью 20.11.2026: вложение дневника крупнее VAULT_MAX_FILE в
+        историю не идёт (как в ночном снимке): названо, до .git/objects не
+        доходит, остаётся на диске; запись дня и остальные вложения закоммичены,
+        команда записи отвечает как обычно."""
+        self._init()
+        att = self.vault / "_attachments" / "дневник" / "2026"
+        att.mkdir(parents=True)
+        big = att / "видео [1].mp4"
+        big.write_bytes(b"0" * 6000)
+        (att / "видео 1.mp4").write_bytes(b"1")            # скобки в имени не глоб
+        (att / "фото.jpg").write_bytes(b"2")
+        with patch.object(diary, "VAULT_MAX_FILE", 5000):
+            rc, out = self.run_cli("add", "--label", "день", stdin="Текст.\n")
+            self.assertEqual(rc, diary.OK)
+            self.assertIn("git: закоммичено; не вошли файлы больше", out)
+            self.assertIn("_attachments/дневник/2026/видео [1].mp4", out)
+            names = self._git("-c", "core.quotePath=false", "show", "--name-status", "--format=", "HEAD")
+            for expected in ("A\tДневник/2026/2026-10-04.md", "A\t_attachments/дневник/2026/фото.jpg",
+                             "A\t_attachments/дневник/2026/видео 1.mp4"):
+                self.assertIn(expected, names)
+            self.assertNotIn("видео [1]", names)
+            blob = subprocess.run(["git", "-C", str(self.vault), "hash-object", str(big)],
+                                  capture_output=True, text=True).stdout.strip()
+            self.assertNotEqual(subprocess.run(["git", "-C", str(self.vault), "cat-file", "-e", blob]).returncode, 0)
+            self.assertEqual(big.stat().st_size, 6000)
+            self.assertEqual(self._git("diff", "--cached", "--name-only"), "")
+            # Пока файл лежит, он назван при каждом коммите, а команда commit отвечает ошибкой.
+            rc, out = self.run_cli("commit")
+            self.assertEqual(rc, diary.ERROR)
+            self.assertIn("git: нечего коммитить; не вошли файлы больше", out)
+            self.assertIn("видео [1].mp4", out)
+            self.assertIn("незакоммиченные изменения", self.run_cli("status", "--days", "1")[1])
+            big.unlink()
+            self.assertEqual(self.run_cli("commit"), (diary.OK, "git: нечего коммитить\n"))
+
+    def test_folder_with_only_a_big_file_does_not_break_day_commit(self):
+        """Первое вложение дневника сразу крупное: каталог вложений git ещё не
+        знает, в пути коммита он не идёт, запись дня закоммичена."""
+        self._init()
+        att = self.vault / "_attachments" / "дневник"
+        att.mkdir(parents=True)
+        (att / "видео.mp4").write_bytes(b"0" * 6000)
+        with patch.object(diary, "VAULT_MAX_FILE", 5000):
+            rc, out = self.run_cli("add", "--label", "день", stdin="Текст.\n")
+        self.assertEqual(rc, diary.OK)
+        self.assertIn("git: закоммичено; не вошли файлы больше", out)
+        self.assertIn("_attachments/дневник/видео.mp4", out)
+        names = self._git("-c", "core.quotePath=false", "show", "--name-only", "--format=", "HEAD")
+        self.assertIn("Дневник/2026/2026-10-04.md", names)
+        self.assertNotIn("видео", names)
+        self.assertEqual(self._git("-c", "core.quotePath=false", "status", "--porcelain").strip(),
+                         "?? _attachments/")
+
+    def test_big_file_known_to_git_or_staged_is_left_out_too(self):
+        """Файл дневника, уже бывший в git и перезаписанный крупным, и крупный
+        файл, подготовленный в индексе раньше: в коммит не идут, названы;
+        чужой индекс при этом не сбрасывается."""
+        self._init()
+        att = self.vault / "_attachments" / "дневник"
+        att.mkdir(parents=True)
+        grown = att / "запись.m4a"
+        grown.write_bytes(b"x" * 40)
+        small = att / "мелкое.jpg"
+        small.write_bytes(b"z")
+        self._git("add", "-A")
+        self._git("commit", "-q", "-m", "база")
+        grown.write_bytes(b"x" * 60)
+        small.write_bytes(b"zz")                           # рядом известное мелкое: идёт в коммит
+        staged = att / "подготовлен.bin"
+        staged.write_bytes(b"y" * 70)
+        self._git("add", "--", str(staged))
+        (self.vault / "Staged.md").write_text("чужое в индексе\n", encoding="utf-8")
+        self._git("add", "Staged.md")
+        self.day_path.write_text("день\n", encoding="utf-8")
+        with patch.object(diary, "VAULT_MAX_FILE", 50):
+            result = diary.commit(self.vault, "дневник: проба")
+        self.assertIn("закоммичено; не вошли файлы больше", result)
+        self.assertIn("_attachments/дневник/запись.m4a", result)
+        self.assertIn("_attachments/дневник/подготовлен.bin", result)
+        names = self._git("-c", "core.quotePath=false", "show", "--name-only", "--format=", "HEAD")
+        self.assertEqual(names.split(), ["_attachments/дневник/мелкое.jpg", "Дневник/2026/2026-10-04.md"])
+        self.assertEqual(self._git("cat-file", "-s", "HEAD:_attachments/дневник/запись.m4a").strip(), "40")
+        blob = subprocess.run(["git", "-C", str(self.vault), "hash-object", str(grown)],
+                              capture_output=True, text=True).stdout.strip()
+        self.assertNotEqual(subprocess.run(["git", "-C", str(self.vault), "cat-file", "-e", blob]).returncode, 0)
+        self.assertIn("Staged.md", self._git("diff", "--cached", "--name-only"))
+
+    def test_new_nested_attachment_goes_with_day_commit(self):
+        """Ревью 26.11.2026: день уже в git, новое только во вложенном каталоге
+        `_attachments/дневник` (утренние превью immich). git 2.53 при одном
+        кириллическом пути и исключении `**/*.tmp` вне его префикса такой файл
+        не добавлял и отвечал кодом 0; .tmp при этом всё так же не идёт."""
+        self._init()
+        att = self.vault / "_attachments" / "дневник"
+        (att / "immich").mkdir(parents=True)
+        (att / "immich" / "старое.jpg").write_bytes(b"0")
+        self.day_path.write_text("день\n", encoding="utf-8")
+        self._git("add", "-A")
+        self._git("commit", "-q", "-m", "база")
+        (att / "immich" / "2026").mkdir()
+        (att / "immich" / "2026" / "новое.jpg").write_bytes(b"1")
+        (att / "immich" / "2026" / "обрыв.tmp").write_bytes(b"2")
+        (att / "верх.tmp").write_bytes(b"3")
+        self.day_path.write_text("день\nфото\n", encoding="utf-8")
+        self.assertEqual(diary.commit(self.vault, "дневник: фото"), diary.COMMITTED)
+        names = self._git("-c", "core.quotePath=false", "show", "--name-only", "--format=", "HEAD").split("\n")
+        self.assertIn("_attachments/дневник/immich/2026/новое.jpg", names)
+        self.assertIn("Дневник/2026/2026-10-04.md", names)
+        self.assertFalse([n for n in names if n.endswith(".tmp")])
+        self.assertEqual(sorted(self._git("-c", "core.quotePath=false", "status", "--porcelain").splitlines()),
+                         ["?? _attachments/дневник/immich/2026/обрыв.tmp", "?? _attachments/дневник/верх.tmp"])
+
+    def test_big_file_in_other_folder_does_not_hide_new_attachment(self):
+        """Перепроверка 26.11.2026: крупный файл в `Люди`, день только изменён,
+        новое вложение во вложенном каталоге. Исключение крупного вне пути
+        `git add` (`Люди/ке`) git 2.53 молча оставлял вложение вне коммита."""
+        self._init()
+        att = self.vault / "_attachments" / "дневник"
+        att.mkdir(parents=True)
+        (att / "k.jpg").write_bytes(b"0")
+        (self.vault / "Люди").mkdir()
+        (self.vault / "Люди" / "a.md").write_text("a\n", encoding="utf-8")
+        self.day_path.write_text("день\n", encoding="utf-8")
+        self._git("add", "-A")
+        self._git("commit", "-q", "-m", "база")
+        (att / "immich" / "2026").mkdir(parents=True)
+        (att / "immich" / "2026" / "IMG_1.jpg").write_bytes(b"1")
+        (self.vault / "Люди" / "ке").write_bytes(b"x" * 100)
+        self.day_path.write_text("день\nфото\n", encoding="utf-8")
+        with patch.object(diary, "VAULT_MAX_FILE", 50):
+            result = diary.commit(self.vault, "дневник: фото")
+        self.assertIn("закоммичено; не вошли файлы больше", result)
+        self.assertIn("Люди/ке", result)
+        names = self._git("-c", "core.quotePath=false", "show", "--name-only", "--format=", "HEAD").split()
+        self.assertEqual(names, ["_attachments/дневник/immich/2026/IMG_1.jpg", "Дневник/2026/2026-10-04.md"])
+        self.assertEqual(self._git("-c", "core.quotePath=false", "status", "--porcelain").splitlines(),
+                         ["?? Люди/ке"])
+
+    def test_commit_all_takes_whole_vault_but_not_ignored_tmp_and_big(self):
+        """20.11.2026: ночной снимок `commit --all` берёт всё хранилище (правки,
+        удаления, новые файлы вне дневника), но не .gitignore, не .tmp и не файлы
+        крупнее VAULT_MAX_FILE: те не доходят даже до .git/objects, называются,
+        команда отвечает ошибкой и пишет причину для сторожа."""
+        from domovoy import wakefail
+        self._init()
+        note = self.vault / "Дом" / "Купить.md"
+        note.parent.mkdir()
+        note.write_text("старое\n", encoding="utf-8")
+        gone = self.vault / "Старое.md"
+        gone.write_text("удалить\n", encoding="utf-8")
+        self._git("add", "-A")
+        self._git("commit", "-q", "-m", "база")
+        note.write_text("новое\n", encoding="utf-8")
+        gone.unlink()
+        (self.vault / "Inbox.md").write_text("захват\n", encoding="utf-8")
+        (self.vault / "Дом" / "Купить.md.x1.tmp").write_text("остаток", encoding="utf-8")
+        (self.vault / ".gitignore").write_text("секрет.md\n", encoding="utf-8")
+        (self.vault / "секрет.md").write_text("ключ\n", encoding="utf-8")
+        big = self.vault / "Видео [1].mp4"
+        big.write_bytes(b"0" * 100)
+        small_twin = self.vault / "Видео 1.mp4"          # скобки в имени не глоб
+        small_twin.write_bytes(b"1")
+        with patch.object(diary, "VAULT_MAX_FILE", 50):
+            rc, out = self.run_cli("commit", "--all")
+        self.assertEqual(rc, diary.ERROR)
+        self.assertIn("закоммичено; не вошли файлы больше", out)
+        self.assertIn("Видео [1].mp4", out)
+        self.assertIn("Видео [1].mp4", wakefail.wake_failures()["vault"]["info"])
+        names = self._git("-c", "core.quotePath=false", "show", "--name-status", "--format=", "HEAD")
+        for expected in ("M\tДом/Купить.md", "D\tСтарое.md", "A\tInbox.md", "A\t.gitignore", "A\tВидео 1.mp4"):
+            self.assertIn(expected, names)
+        for absent in (".tmp", "секрет.md", "Видео [1]"):
+            self.assertNotIn(absent, names)
+        blob = subprocess.run(["git", "-C", str(self.vault), "hash-object", str(big)],
+                              capture_output=True, text=True).stdout.strip()
+        self.assertNotEqual(subprocess.run(["git", "-C", str(self.vault), "cat-file", "-e", blob]).returncode, 0)
+        self.assertEqual(self._git("log", "-1", "--format=%s").strip(), "хранилище: ночной снимок")
+        self.assertEqual(self._git("diff", "--cached", "--name-only"), "")
+        big.unlink()
+        self.assertEqual(self.run_cli("commit", "--all"), (diary.OK, "git: нечего коммитить\n"))
+        self.assertNotIn("vault", wakefail.wake_failures())
+
+    def test_commit_all_ignores_what_was_staged_before(self):
+        """Ревью 20.11.2026 (Codex): подготовленное в индексе раньше (крупный
+        файл, .tmp) мимо отсева в снимок не уходит."""
+        self._init()
+        (self.vault / "база.md").write_text("б\n", encoding="utf-8")
+        self._git("add", "-A")
+        self._git("commit", "-q", "-m", "база")
+        (self.vault / "крупный.bin").write_bytes(b"x" * 100)
+        (self.vault / "остаток.md.x1.tmp").write_text("о", encoding="utf-8")
+        self._git("add", "-f", "--", "крупный.bin", "остаток.md.x1.tmp")
+        (self.vault / "заметка.md").write_text("з\n", encoding="utf-8")
+        with patch.object(diary, "VAULT_MAX_FILE", 50):
+            result = diary.commit_vault(self.vault, "снимок")
+        self.assertIn("крупный.bin", result)
+        names = self._git("-c", "core.quotePath=false", "show", "--name-only", "--format=", "HEAD")
+        self.assertIn("заметка.md", names)
+        self.assertNotIn("крупный.bin", names)
+        self.assertNotIn(".tmp", names)
+
+    def test_commit_all_without_git_is_a_failure(self):
+        """Ревью 20.11.2026 (Codex): без git в хранилище снимка нет, это сбой для сторожа."""
+        from domovoy import wakefail
+        self.day_path.write_text("день\n", encoding="utf-8")
+        rc, out = self.run_cli("commit", "--all")
+        self.assertEqual(rc, diary.ERROR)
+        self.assertIn("vault", wakefail.wake_failures())
+
+    def test_commit_all_skips_tracked_file_grown_big_or_moved(self):
+        """Ревью 20.11.2026: файл, уже бывший в git, перезаписан крупным
+        (--modified) или переименован с ростом (git видит переименование):
+        в снимок и в .git/objects не идёт."""
+        for moved in (False, True):
+            with self.subTest(moved=moved):
+                shutil.rmtree(self.vault / ".git", ignore_errors=True)
+                for f in self.vault.glob("*.bin"):
+                    f.unlink()
+                self._init()
+                old = self.vault / "a.bin"
+                old.write_bytes(b"x" * 40)
+                self._git("add", "-A")
+                self._git("commit", "-q", "-m", "база")
+                target = self.vault / ("b.bin" if moved else "a.bin")
+                old.unlink()
+                target.write_bytes(b"x" * 60)
+                if moved:
+                    (self.vault / "c.md").write_text("рядом\n", encoding="utf-8")
+                with patch.object(diary, "VAULT_MAX_FILE", 50):
+                    result = diary.commit_vault(self.vault, "снимок")
+                self.assertIn(target.name, result)
+                blob = subprocess.run(["git", "-C", str(self.vault), "hash-object", str(target)],
+                                      capture_output=True, text=True).stdout.strip()
+                self.assertNotEqual(
+                    subprocess.run(["git", "-C", str(self.vault), "cat-file", "-e", blob]).returncode, 0)
+                if moved:
+                    names = self._git("show", "--name-status", "--format=", "HEAD")
+                    self.assertIn("D\ta.bin", names)
+                    self.assertNotIn("b.bin", names)
+                else:
+                    self.assertEqual(self._git("log", "-1", "--format=%s").strip(), "база")
+
     def test_failed_commit_command_exits_with_error(self):
         """Ревью 11.10.2026 (C39): команда commit при сбое отвечала 0."""
         self._init()

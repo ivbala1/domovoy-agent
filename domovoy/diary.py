@@ -35,7 +35,7 @@ from contextlib import ExitStack, contextmanager
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from . import proc, sessions, statefile
+from . import proc, sessions, statefile, wakefail
 from .common import STATE_ROOT, TZ, WEEKDAYS_SHORT_RU, load_env, reason_lines
 from .i18n import _, N_
 from .statefile import flock, write_atomic
@@ -52,12 +52,18 @@ ORIGINAL_SEPARATOR_EN = "=== original words ==="
 EVENTS_OPEN = "<!-- machine:domovoy v1 -->"
 EVENTS_CLOSE = "<!-- /machine:domovoy -->"
 EVENTS_TITLE = N_("📌 События дня")
-# Что уходит в git хранилища. Остальное хранилище Домовой не коммитит: там
-# правки Ивана, и его незакоммиченное трогать нельзя. Подробности разбора
+# Что уходит в git хранилища при записи. Остальное хранилище коммитит только
+# ночной снимок `commit --all` (commit_vault, решение Ивана 20.11.2026: всё
+# хранилище в одном репозитории, а не только дневник). Подробности разбора
 # недели (domovoy.review, решение Ивана 22.10.2026) с 26.10.2026 лежат в
 # «Дневник/_Недели Домового» и входят в «Дневник» (до того «Домовой/Недели»).
 COMMIT_PATHS = ("Дневник", "_attachments/дневник", "Люди")
 GIT_TIMEOUT = 60
+# Файл крупнее в ночной снимок не идёт: 14.10.2026 видео на 2,1 ГБ в хранилище
+# раздуло копию; навсегда в истории такое класть решает владелец.
+VAULT_MAX_FILE = 100 * 1024 * 1024
+# Слот сбоя в wake/failed.json, тот же, что у юнита в wakefail.UNITS.
+VAULT_FAIL_SLOT = "vault"
 # Сколько git ждёт после SIGTERM по таймауту, прежде чем получить SIGKILL
 # (ревью 11.10.2026).
 GIT_TERM_GRACE = 10
@@ -685,6 +691,17 @@ def status_lines(diary_dir: Path, today: date, days: int) -> list[str]:
 # Остаток оборванной записи (полная копия дня) в историю попадать не должен.
 _NO_TMP = (":(exclude,glob)**/*.tmp",)
 
+
+def _add_spec(path: str, big: list[str]) -> list[str]:
+    """Pathspec для `git add` одного пути: исключения только внутри него.
+    git 2.53 при одном пути со слэшем и исключении вне его (`**/*.tmp` или
+    крупный файл в соседнем каталоге) бывает, что не добавляет новые файлы во
+    вложенных каталогах и отвечает кодом 0; зависит от байтов исключения
+    (ревью 26.11.2026: превью immich за 24.11 попали в историю только вечером)."""
+    return [path, f":(exclude,glob){path}/**/*.tmp",
+            *_skip_big([name for name in big if name.startswith(path + "/")])]
+
+
 # Ответы commit, после которых команде commit нечего доделывать (ревью
 # 11.10.2026: раньше она отвечала 0 и при сбое).
 COMMITTED = N_("закоммичено")
@@ -709,13 +726,41 @@ def run_git(vault: Path, *args: str) -> subprocess.CompletedProcess:
     return proc.git(vault, *args, timeout=GIT_TIMEOUT, grace=GIT_TERM_GRACE)
 
 
-def _status_paths(out: str) -> tuple[set[str], set[str], set[str]]:
+def _is_big(path: Path) -> bool:
+    """Файл крупнее VAULT_MAX_FILE: в историю хранилища не идёт ни при записи
+    дня, ни в ночной снимок."""
+    try:
+        # lstat: у символьной ссылки git хранит саму ссылку, а не цель.
+        return path.lstat().st_size > VAULT_MAX_FILE
+    except OSError:
+        return False        # удалён: в коммит идёт удаление
+
+
+def _skip_big(big: list[str]) -> list[str]:
+    return [f":(exclude,literal){name}" for name in big]
+
+
+def _commit_answer(done: str, big: list[str]) -> str:
+    """Ответ коммита: с отсеянными крупными файлами это уже не COMMITTED и не
+    NOTHING_TO_COMMIT, команда commit отвечает ошибкой."""
+    if not big:
+        return done
+    return _("{done}; не вошли файлы больше {mb} МБ: {files} (убрать из хранилища, внести в .gitignore "
+             "или закоммитить руками)").format(
+        done=_(done), mb=VAULT_MAX_FILE // (1024 * 1024), files=", ".join(big))
+
+
+def _status_paths(out: str, vault: Path) -> tuple[set[str], set[str], set[str], list[str]]:
     """Из `git status --porcelain -z` (ревью 11.10.2026): пути COMMIT_PATHS,
     где есть изменения (в том числе удаления, и уже подготовленные в индексе),
-    где из них есть изменения в рабочем дереве, и где есть новые файлы."""
+    где из них есть изменения в рабочем дереве, и где есть новые файлы.
+    Четвёртым идут файлы крупнее VAULT_MAX_FILE: в первые три они не входят,
+    иначе каталог из одного такого файла попал бы в пути коммита, где git о
+    нём ничего не знает, и уронил бы коммит записи дня."""
     changed: set[str] = set()
     dirty: set[str] = set()
     fresh: set[str] = set()
+    big: list[str] = []
     fields = out.split("\0")
     i = 0
     while i < len(fields):
@@ -730,18 +775,28 @@ def _status_paths(out: str) -> tuple[set[str], set[str], set[str]]:
         for n, name in enumerate(names):
             for p in COMMIT_PATHS:
                 if name == p or name.startswith(p + "/"):
+                    # И старое имя переименования: если там снова лежит
+                    # крупный файл, коммит с путями взял бы его с диска.
+                    if _is_big(vault / name):
+                        if name not in big:     # удаление и новый файл под одним именем
+                            big.append(name)
+                        break
                     changed.add(p)
                     if n == 0 and entry[1] != " ":
                         dirty.add(p)
                     if entry.startswith("??"):
                         fresh.add(p)
-    return changed, dirty, fresh
+    return changed, dirty, fresh, big
 
 
 def commit(vault: Path, message: str) -> str:
     """Закоммитить папку дневника в git хранилища. Наружу ничего не уходит:
     отправка там закрыта хуком, история нужна, чтобы откатить порчу файла.
-    Сбой коммита запись не отменяет, возвращается строкой для отчёта."""
+    Сбой коммита запись не отменяет, возвращается строкой для отчёта.
+    Файлы крупнее VAULT_MAX_FILE (вложение дневника) отсеиваются до `git add`,
+    как в ночном снимке commit_vault, и называются в ответе; остальное
+    коммитится как обычно. Чужой индекс при этом не сбрасывается: крупный
+    файл, подготовленный раньше, остаётся в нём, но в коммит не идёт."""
     if not (vault / ".git").exists():
         return NO_GIT
 
@@ -758,33 +813,75 @@ def commit(vault: Path, message: str) -> str:
             r = git("status", "--porcelain", "-z", "--untracked-files=all", "--", *COMMIT_PATHS, *_NO_TMP)
             if r.returncode != 0:
                 return _("git status не прошёл: {error}").format(error="\n".join(reason_lines(r, 200, use_stdout=False)))
-            changed, dirty, fresh = _status_paths(r.stdout)
+            changed, dirty, fresh, big = _status_paths(r.stdout, vault)
+            skip = _skip_big(big)
             paths = [p for p in COMMIT_PATHS if p in changed]
             if not paths:
-                return NOTHING_TO_COMMIT
+                return _commit_answer(NOTHING_TO_COMMIT, big)
             # Каталог с новыми файлами добавляется целиком; каталог только с
             # уже известными файлами через -u: так он не спотыкается о
             # .gitignore, если сам игнорируется, а файлы в нём уже в git.
             # Каталог без изменений в рабочем дереве (удаление уже в индексе)
             # в add не идёт: там его pathspec ничему не соответствует.
-            for flags, group in (((), [p for p in paths if p in fresh]),
-                                 (("-u",), [p for p in paths if p in dirty and p not in fresh])):
-                if group:
-                    r = git("add", *flags, "--", *group, *_NO_TMP)
+            # По одному пути за вызов: _add_spec.
+            for p in paths:
+                if p in fresh or p in dirty:
+                    r = git("add", *(() if p in fresh else ("-u",)), "--", *_add_spec(p, big))
                     if r.returncode != 0:
                         return _("git add не прошёл: {error}").format(error="\n".join(reason_lines(r, 200)))
-            if git("diff", "--cached", "--quiet", "--", *paths, *_NO_TMP).returncode == 0:
-                return NOTHING_TO_COMMIT
+            if git("diff", "--cached", "--quiet", "--", *paths, *_NO_TMP, *skip).returncode == 0:
+                return _commit_answer(NOTHING_TO_COMMIT, big)
             # С путями после «--» в коммит идут только они: чужое, что уже лежит
-            # в индексе, остаётся как было.
-            r = git("commit", "-q", "-m", message, "--", *paths, *_NO_TMP)
+            # в индексе, остаётся как было. Коммит с путями берёт известные git
+            # файлы из рабочего дерева сам, поэтому отсев крупных нужен и здесь.
+            r = git("commit", "-q", "-m", message, "--", *paths, *_NO_TMP, *skip)
             if r.returncode != 0:
                 return _("git commit не прошёл: {error}").format(error="\n".join(reason_lines(r, 200)))
     except TimeoutError as e:
         return _("git занят другим запуском (фото или запись), коммит отложен: {error}").format(error=e)
     except (OSError, subprocess.TimeoutExpired) as e:
         return _("git недоступен: {error}").format(error=type(e).__name__)
-    return COMMITTED
+    return _commit_answer(COMMITTED, big)
+
+
+def commit_vault(vault: Path, message: str) -> str:
+    """Ночной снимок всего хранилища (решение Ивана 20.11.2026): правки с
+    телефона и сессий иначе месяцами лежат вне истории. Что не класть в git,
+    решает .gitignore хранилища. Файлы крупнее VAULT_MAX_FILE отсеиваются до
+    `git add` (ревью 20.11.2026: add пишет объект в .git ещё до проверки, а
+    файл в гигабайты убивался по сроку и оставлял tmp_pack) и называются в
+    ответе: такой ответ не COMMITTED, команда отвечает ошибкой."""
+    if not (vault / ".git").exists():
+        return NO_GIT
+
+    def git(*args: str) -> subprocess.CompletedProcess:
+        return run_git(vault, *args)
+
+    try:
+        with git_lock():
+            # Индекс принадлежит снимку (ревью 20.11.2026): подготовленное раньше
+            # (крупный файл, .tmp, недоделанный коммит) иначе ушло бы мимо отсева.
+            # Рабочие файлы reset не трогает, add ниже соберёт их заново.
+            r = git("reset", "-q")
+            if r.returncode != 0:
+                return _("git reset не прошёл: {error}").format(error="\n".join(reason_lines(r, 200)))
+            r = git("ls-files", "-z", "--others", "--modified", "--exclude-standard", "--", ".", *_NO_TMP)
+            if r.returncode != 0:
+                return _("git ls-files не прошёл: {error}").format(error="\n".join(reason_lines(r, 200)))
+            big = [name for name in dict.fromkeys(filter(None, r.stdout.split("\0"))) if _is_big(vault / name)]
+            r = git("add", "-A", "--", ".", *_NO_TMP, *_skip_big(big))
+            if r.returncode != 0:
+                return _("git add не прошёл: {error}").format(error="\n".join(reason_lines(r, 200)))
+            committed = git("diff", "--cached", "--quiet").returncode != 0
+            if committed:
+                r = git("commit", "-q", "-m", message)
+                if r.returncode != 0:
+                    return _("git commit не прошёл: {error}").format(error="\n".join(reason_lines(r, 200)))
+    except TimeoutError as e:
+        return _("git занят другим запуском (фото или запись), коммит отложен: {error}").format(error=e)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return _("git недоступен: {error}").format(error=type(e).__name__)
+    return _commit_answer(COMMITTED if committed else NOTHING_TO_COMMIT, big)
 
 
 # --- сводка недели -------------------------------------------------------
@@ -1093,7 +1190,8 @@ def main(argv: list[str] | None = None, now: datetime | None = None) -> int:
     sub.add_parser("feed", help=_("пересобрать ленту"))
 
     p = sub.add_parser("commit", help=_("закоммитить папку дневника"))
-    p.add_argument("message", nargs="?", default="дневник: правка")
+    p.add_argument("message", nargs="?", default="")
+    p.add_argument("--all", action="store_true", help=_("всё хранилище, а не только дневник (ночной снимок)"))
 
     args = parser.parse_args(argv if argv is not None else sys.argv[1:])
     now = now or datetime.now(TZ)
@@ -1131,7 +1229,18 @@ def main(argv: list[str] | None = None, now: datetime | None = None) -> int:
         if args.cmd == "feed":
             print(_("лента пересобрана") if write_feed(diary_dir) else _("лента не изменилась"))
             return OK
-        result = commit(vault, args.message)
+        if args.all:
+            result = commit_vault(vault, args.message or "хранилище: ночной снимок")
+            # Причина сбоя с именами файлов доходит до Ивана через сторожа
+            # (образец avia, comets); удачный снимок снимает прежний сбой.
+            # Без git в хранилище снимка нет: для --all это сбой, а не «пропущено».
+            if result in (COMMITTED, NOTHING_TO_COMMIT):
+                wakefail.forget_wake_failures([VAULT_FAIL_SLOT])
+            else:
+                wakefail.note_wake_failure(VAULT_FAIL_SLOT, "Ночной коммит хранилища", _commit_text(result), now)
+            print(_("git: {result}").format(result=_commit_text(result)))
+            return OK if result in (COMMITTED, NOTHING_TO_COMMIT) else ERROR
+        result = commit(vault, args.message or "дневник: правка")
         print(_("git: {result}").format(result=_commit_text(result)))
         # Несделанный коммит это код 1, а не 0 (ревью 11.10.2026).
         return OK if result in (COMMITTED, NOTHING_TO_COMMIT, NO_GIT) else ERROR

@@ -168,13 +168,23 @@ def read_json(path: Path, default=None, *, kind: type | tuple[type, ...] = dict,
     return value
 
 
-def append_jsonl(path: Path, rec, *, mode: int = 0o600) -> None:
+def append_jsonl(path: Path, rec, *, mode: int = 0o600, locked: bool = False) -> None:
     """Одна строка JSON в конец файла одной записью (O_APPEND): параллельный
-    писатель не разорвёт строку посередине."""
+    писатель не разорвёт строку посередине. Под общим замком можно убрать
+    неполную запись и отделить оборванную строку от следующей."""
     line = (json.dumps(rec, ensure_ascii=False) + "\n").encode("utf-8")
-    fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, mode)
+    access = os.O_RDWR if locked else os.O_WRONLY
+    fd = os.open(path, access | os.O_APPEND | os.O_CREAT, mode)
     try:
-        os.write(fd, line)
+        if locked:
+            end = os.fstat(fd).st_size
+            if end and os.pread(fd, 1, end - 1) != b"\n":
+                line = b"\n" + line
+        written = os.write(fd, line)
+        if written != len(line):
+            if locked and written:
+                os.ftruncate(fd, end)
+            raise OSError(errno.EIO, "неполная запись строки JSON")
     finally:
         os.close(fd)
 

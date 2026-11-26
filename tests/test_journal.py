@@ -91,6 +91,22 @@ def test_days_merges_sections_of_one_day(tmp_path):
     assert got == {DAY: ["Сторож 08:32: Просмотр", "План: 1) зарядка", "Себе: старое"]}
 
 
+def test_days_marker_inside_morning_or_evening_line(tmp_path):
+    """16.11 и 19.11 сверка вписана в строку «Вечер …», 21.11 и 22.11 план в строку «Утро …»."""
+    (tmp_path / "2026-11.md").write_text(
+        "## 2026-11-03 (вт)\n"
+        "- Утро 08:30 (таймер, сб): подготовка готова. План: 1) анкета; 2) Саша\n"
+        "Вечер 20:30 (таймер): Сверка: 1 сделано; 2 нет данных\n"
+        "Вечер 20:30: План на завтра: консульство. Сверка прогноза: 1 из 1\n"
+        "Утро 08:30: Сверка: не утренняя\nДнём: План: не из утра\n", encoding="utf-8")
+    got = journal.days(DAY, DAY, tmp_path)[DAY]
+    assert "План: 1) анкета; 2) Саша" in got and "Сверка: 1 сделано; 2 нет данных" in got
+    assert "Сверка прогноза: 1 из 1" not in got
+    assert not any(ln.startswith("План на завтра") or ln == "Сверка: не утренняя" or ln == "План: не из утра"
+                   for ln in got)
+    assert len(got) == 7
+
+
 def test_month_file_and_heading():
     assert journal.month_file(DAY, Path("/j")) == Path("/j/2026-11.md")
     assert journal.heading(DAY) == "## 2026-11-03 (вт)"
@@ -123,3 +139,50 @@ def test_no_own_month_file_or_day_heading_outside_journal():
         if heads > allowed_heads.get(path.name, 0):
             bad.append(f"{path.name}: свой startswith(\"## \"), разделы дня звать из journal")
     assert not bad, bad
+
+
+def test_days_split_bounds(tmp_path):
+    """Ревью Codex 23.11.2026: строка делится надвое без двойного счёта, «Вечерняя …» и
+    «Сверка  прогноза» не сверка, жирный маркер читается, раздел не дня обрывает день."""
+    (tmp_path / "2026-11.md").write_text(
+        "## 2026-11-03 (вт)\n"
+        "Утро 08:30: готово. План: анкета. Отступил: причина\n"
+        "Утро 08:31: **План:** зал\n"
+        "Вечерняя заметка: Сверка: не вечер\n"
+        "Вечер 20:30: Сверка  прогноза: 1 из 2\n"
+        "## Черновики\n"
+        "Вечер 20:30: Сверка: черновая\n", encoding="utf-8")
+    got = journal.days(DAY, DAY, tmp_path)[DAY]
+    assert got == ["Утро 08:30: готово.", "План: анкета. Отступил: причина",
+                   "Утро 08:31:", "План:** зал",
+                   "Вечерняя заметка: Сверка: не вечер", "Вечер 20:30: Сверка  прогноза: 1 из 2"]
+    assert sum("Отступил:" in ln for ln in got) == 1
+
+
+def test_dated_marks_date_from_line_in_range(tmp_path):
+    """Отметки с датой в самой строке (мама, ритм): одна общая выборка
+    (ревизия повторов, Дм51). Строка за прошлый месяц, записанная в новом
+    файле, в счёт; неверная дата и дата вне окна нет."""
+    (tmp_path / "2026-10.md").write_text("## 2026-10-30 (пт)\n- Мама: созвонились 2026-10-30\n", encoding="utf-8")
+    (tmp_path / "2026-11.md").write_text(
+        "## 2026-11-02 (пн)\n- Мама: созвонились 2026-10-31\nМама: созвонились 2026-11-31\n"
+        "- Мама: созвонились 2026-12-01\n", encoding="utf-8")
+    mark = re.compile(r"^(?:- )?Мама: созвонились (\d{4}-\d\d-\d\d)", re.M)
+    got = [day for _m, day in journal.dated_marks(mark, date(2026, 10, 1), date(2026, 11, 26), tmp_path)]
+    assert got == [date(2026, 10, 30), date(2026, 10, 31)]
+
+
+def test_dated_marks_unreadable_file_raises(tmp_path, monkeypatch):
+    """Нечитаемый файл месяца это сбой блока утра, а не «отметок нет» (ревью 26.11.2026)."""
+    (tmp_path / "2026-11.md").write_text("- Мама: созвонились 2026-11-02\n", encoding="utf-8")
+
+    def broken(self, *a, **kw):
+        raise PermissionError("нет прав")
+
+    monkeypatch.setattr(Path, "read_text", broken)
+    mark = re.compile(r"^(?:- )?Мама: созвонились (\d{4}-\d\d-\d\d)", re.M)
+    try:
+        journal.dated_marks(mark, date(2026, 11, 1), date(2026, 11, 26), tmp_path)
+    except PermissionError:
+        return
+    raise AssertionError("ошибка чтения проглочена")

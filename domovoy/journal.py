@@ -20,7 +20,7 @@ from datetime import date, datetime
 from pathlib import Path
 
 from .common import JOURNAL_DIR, REPO_ROOT, STATE_ROOT, WEEKDAYS_SHORT_RU
-from .statefile import append_jsonl, flock, write_atomic
+from .statefile import append_jsonl, flock, iter_jsonl, write_atomic
 
 DAY_RE = re.compile(r"^## (\d{4}-\d\d-\d\d)\b")
 # Очередь строк, не дождавшихся замка синхронизации (ревью 11.10.2026). Путь
@@ -72,14 +72,62 @@ def _read(path: Path) -> str:
         return ""
 
 
+def dated_marks(pattern: re.Pattern, first: date, last: date, journal_dir: Path | None = None,
+                group: int = 1) -> list[tuple[re.Match, date]]:
+    """Отметки журнала с датой ГГГГ-ММ-ДД в самой строке («Мама: созвонились …»,
+    «Ритм: …»): совпадения pattern (с re.M) в файлах месяцев с first по last и
+    дата из группы group, только в [first, last]. Неверная дата пропускается.
+    Нечитаемый файл бросает OSError: блок утра тогда «не собран», а не «отметок нет»."""
+    out = []
+    for path in month_files(first, last, journal_dir):
+        for m in pattern.finditer(path.read_text(encoding="utf-8")):
+            try:
+                day = date.fromisoformat(m[group])
+            except ValueError:
+                continue
+            if first <= day <= last:
+                out.append((m, day))
+    return out
+
+
 def _strip_bullet(line: str) -> str:
     s = line.strip()
     return s[2:].lstrip() if s.startswith(("- ", "* ")) else s
 
 
+# План утра и сверка вечера, вписанные раном внутрь строки «Утро …:» и «Вечер …:»
+# вместо отдельной строки (16.11, 19.11 сверка, 21.11, 22.11 план): код их не
+# видел, разбор W47 счёл сверку 3 из 5, рефлексия не сверила прогноз, вечер
+# 22.11 остался без плана. План только из утра, сверка только из вечера:
+# «План на завтра» вечера не станет планом дня.
+_EMBEDDED = {"Утро": re.compile(r"[:.;]\s+(?:\*\*)?(План\b[^:\n]{0,12}:.*)"),
+             "Вечер": re.compile(r"[:.;]\s+(?:\*\*)?(Сверка\b(?!\s*прогноза)[^:\n]{0,12}:.*)")}
+
+
+def split_embedded(line: str) -> tuple[str, str] | None:
+    """«Утро …: … План: …» в («Утро …: …», «План: …»), «Вечер …: Сверка: …» так же
+    со «Сверка»; иначе None. Маркер списка снят."""
+    line = _strip_bullet(line)
+    for head, pattern in _EMBEDDED.items():
+        if re.match(rf"{head}\b", line):
+            m = pattern.search(line)
+            # Жирное «**» снято: читатели сверяют начало строки (ревью Opus 23.11.2026).
+            return (line[:m.start(1)].rstrip(" *"), m.group(1)) if m else None
+    return None
+
+
+def embedded_marker(line: str) -> str | None:
+    """Хвост с маркером из `split_embedded` или None."""
+    parts = split_embedded(line)
+    return parts[1] if parts else None
+
+
 def days(first: date, last: date, journal_dir: Path | None = None) -> dict[date, list[str]]:
     """Строки журнала по дням [first, last], без пустых, маркер списка снят.
-    Разделы одного дня сливаются по порядку в файле."""
+    Разделы одного дня сливаются по порядку в файле; раздел «## …» не дня
+    обрывает день, как в `section_lines`. План или сверка внутри строки утра или
+    вечера идут отдельной строкой: строка делится надвое (`split_embedded`),
+    подстрока не считается дважды."""
     out: dict[date, list[str]] = {}
     for path in month_files(first, last, journal_dir):
         cur = None
@@ -89,8 +137,11 @@ def days(first: date, last: date, journal_dir: Path | None = None) -> dict[date,
                 cur = d if d and first <= d <= last else None
                 if cur:
                     out.setdefault(cur, [])
+            elif line.startswith("## "):
+                cur = None
             elif cur and line.strip():
-                out[cur].append(_strip_bullet(line))
+                parts = split_embedded(line)
+                out[cur].extend(parts if parts else [_strip_bullet(line)])
     return out
 
 
@@ -128,14 +179,17 @@ def append(who: str, lines: list[str], when: datetime, journal_dir: Path | None 
         print(f"domovoy.journal: строка в журнал не записана: {e}", file=sys.stderr)
 
 
-def append_or_raise(who: str, lines: list[str], when: datetime, journal_dir: Path | None = None) -> None:
+def append_or_raise(who: str, lines: list[str], when: datetime, journal_dir: Path | None = None,
+                    *, once_per_day: bool = False, accept_queued: bool = False) -> None:
     """Строка сторожа в журнал пишется кодом: ран пробуждения со сводкой
     untrusted, бот не даёт ему писать файлы. День дописывается в конец
     месячного файла; последний раздел не этого дня, значит заголовок ставится.
 
     Строки здесь без текста писем и сообщений (watch.journal_line): журнал
     читает каждое доверенное пробуждение, и чужой текст в нём был бы той же
-    подсказкой агенту, от которой ран сторожа закрыт правами."""
+    подсказкой агенту, от которой ран сторожа закрыт правами.
+    once_per_day объединяет одинаковые записи за день независимо от времени.
+    accept_queued подтверждает запись после сохранения в очередь, в том числе при повторе."""
     # Общий замок с синхронизацией (ревью 11.10.2026): строка, дописанная
     # посреди её rebase, пропадала при откате. Без замка журнал не трогаем
     # никогда: строка ждёт в очереди и уходит в журнал следующей записью.
@@ -145,25 +199,33 @@ def append_or_raise(who: str, lines: list[str], when: datetime, journal_dir: Pat
     entry = {"path": str(path), "at": when.isoformat(), "lines": lines}
     if who != "Сторож":
         entry["who"] = who
+    if once_per_day:
+        entry["once_per_day"] = True
     with sync.data_lock() as locked:
         # Новая строка сначала ложится в очередь и в журнал попадает только
         # переносом очереди (ревью 11.10.2026, третий круг): упади перенос
         # старых строк, новая не теряется, а ждёт в очереди вместе с ними.
         try:
             with _queue_lock():
-                append_jsonl(QUEUE_FILE, entry)
+                if not accept_queued or entry not in iter_jsonl(QUEUE_FILE):
+                    append_jsonl(QUEUE_FILE, entry, locked=True)
         except OSError as e:
             if not locked:
                 raise
             # Очередь недоступна, а замок взят: пишем строку сразу, как раньше.
             print(f"domovoy.journal: очередь журнала недоступна ({e}), пишу строку сразу", file=sys.stderr)
-            _write_line(path, when, lines, when.date(), who)
+            _write_line(path, when, lines, when.date(), who, once_per_day=once_per_day)
             return
         if not locked:
             print("domovoy.journal: замок синхронизации не взят, строка в журнал отложена "
                   "до следующей записи или синхронизации", file=sys.stderr)
             return
-        flush_queue(when.date())
+        try:
+            flush_queue(when.date())
+        except OSError as e:
+            if not accept_queued:
+                raise
+            print(f"domovoy.journal: часть строк ждёт переноса ({type(e).__name__})", file=sys.stderr)
 
 
 @contextlib.contextmanager
@@ -179,9 +241,9 @@ def flush_queue(today: date) -> None:
     """Перенести отложенные строки в журнал (ревью 11.10.2026).
     Вызывать только под замком синхронизации: его берёт и строка сторожа, и
     прогон синхронизации, так очередь не ждёт следующей строки (второй круг).
-    Перенесённая строка сразу уходит из очереди: сбой на следующей её не
-    повторит. Упала сама перезапись очереди после записи в журнал (или
-    процесс убит между ними), строку повторно не допишет _write_line: она
+    Сбой одной записи оставляет её в очереди и даёт перенести остальные.
+    Упала сама перезапись очереди после записи в журнал (или процесс
+    убит между ними), строку повторно не допишет _write_line: она
     уже в журнале (ревью 11.10.2026, третий круг)."""
     if not QUEUE_FILE.exists():
         return
@@ -192,26 +254,42 @@ def flush_queue(today: date) -> None:
             rest = QUEUE_FILE.read_text(encoding="utf-8", errors="replace").splitlines()
         except FileNotFoundError:
             return
-        while rest:
-            raw = rest.pop(0)
+        failed = []
+        first_error = None
+        for index, raw in enumerate(rest):
             try:
                 item = json.loads(raw)
                 when = datetime.fromisoformat(item["at"])
                 _write_line(Path(item["path"]), when, [str(x) for x in item["lines"]], today,
-                            str(item.get("who") or "Сторож"))
+                            str(item.get("who") or "Сторож"), once_per_day=item.get("once_per_day") is True)
             except (ValueError, KeyError, TypeError) as e:
                 print(f"domovoy.journal: строка очереди журнала не прочитана ({e!r}), пропускаю", file=sys.stderr)
-            write_atomic(QUEUE_FILE, "".join(f"{x}\n" for x in rest))
-        QUEUE_FILE.unlink(missing_ok=True)
+            except OSError as e:
+                failed.append(raw)
+                if first_error is None:
+                    first_error = e
+                continue
+            remaining = failed + rest[index + 1:]
+            write_atomic(QUEUE_FILE, "".join(f"{x}\n" for x in remaining))
+        if not failed:
+            QUEUE_FILE.unlink(missing_ok=True)
+        if first_error is not None:
+            raise first_error
 
 
-def _write_line(path: Path, when: datetime, lines: list[str], today: date, who: str = "Сторож") -> None:
+def _write_line(path: Path, when: datetime, lines: list[str], today: date, who: str = "Сторож", *,
+                once_per_day: bool = False) -> None:
     try:
         text = path.read_text(encoding="utf-8")
     except FileNotFoundError:
         text = ""
+    except UnicodeDecodeError as e:
+        # Месячный файл не в UTF-8 (ревью 26.11.2026): repr этой ошибки несёт
+        # его личный текст, а в переносе очереди она ловилась как ValueError и
+        # строку стирала. Сбой диска: строка ждёт в очереди, текста файла нет.
+        raise OSError(f"журнал {path} не в UTF-8 (байт {e.start})") from None
     body = "; ".join(lines)
-    if _has_line(text, when, body, who):
+    if _has_line(text, when, body, who, once_per_day=once_per_day):
         return
     chunk = ""
     # Строка встаёт под раздел своего дня, только если он последний в файле;
@@ -232,7 +310,7 @@ def _write_line(path: Path, when: datetime, lines: list[str], today: date, who: 
         f.write(chunk)
 
 
-def _has_line(text: str, when: datetime, body: str, who: str = "Сторож") -> bool:
+def _has_line(text: str, when: datetime, body: str, who: str = "Сторож", *, once_per_day: bool = False) -> bool:
     """Строка очереди уже в журнале (ревью 11.10.2026, третий круг): её
     дописали, а убрать из очереди не успели. Опознаётся по самой строке:
     отдельный идентификатор в журнале был бы шумом для агента, а та же строка
@@ -245,6 +323,9 @@ def _has_line(text: str, when: datetime, body: str, who: str = "Сторож") -
     (четвёртый круг): вчерашняя такая же строка не повод пропустить
     сегодняшнюю. Журнал дописывается, а не переписывается целиком: агент бота
     пишет его без замка, и замена файла стёрла бы его запись."""
+    if once_per_day:
+        same = re.compile(rf"{re.escape(who)} (?:\d\d\.\d\d )?\d\d:\d\d: {re.escape(body)}")
+        return any(same.fullmatch(row) for row in section_lines(text, when.date()))
     if f"{who} {when:%d.%m %H:%M}: {body}" in text.splitlines():
         return True
     return f"{who} {when:%H:%M}: {body}" in section_lines(text, when.date())

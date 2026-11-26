@@ -516,6 +516,15 @@ class ClientBoundaryTests(unittest.TestCase):
         self.assertEqual(sessions.pinned_scope("sess-client", state), "acme")
         self.assertIn("закреплена за проектом acme", sessions.refusal("sess-client", personal, state))
 
+    def test_broken_pin_reads_empty_and_stays(self):
+        """Файл закрепления чужой (роутер памяти): битый читается пустым и не откладывается."""
+        import hashlib
+        state = self.pin("sess-broken", "acme")
+        path = state / "pins" / f"{hashlib.sha256(b'sess-broken').hexdigest()}.json"
+        path.write_bytes(b"\xff{")
+        self.assertEqual(sessions.pin_record("sess-broken", state), {})
+        self.assertTrue(path.exists())
+
     def test_personal_pin_and_no_session_are_allowed(self):
         state = self.pin("sess-personal", "personal")
         personal = self.home / "src"

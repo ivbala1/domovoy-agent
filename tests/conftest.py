@@ -56,6 +56,13 @@ def _watch_journal_in_tmp(tmp_path, monkeypatch):
     # Контекст чата Telegram (разбор 05.11.2026) по умолчанию прочитан и пуст:
     # тесты не ходят в живой Telegram. Ветку сбоя проверяет test_watch_context.
     monkeypatch.setattr(watch.sources, "telegram_context", lambda keys, budget=60: {k: [">> повод"] for k in keys})
+    # Тему «Телефон» проверяем с поддельным Telegram только в test_phone.
+    monkeypatch.setattr(watch.sources, "phone_items", lambda since, seen, walk: ([], ""))
+    # Ящик Яндекса (24.11.2026) по умолчанию не подключён: тесты не читают живой
+    # ~/.config/yandex-mail/env и не ходят в сеть. Подключённый проверяет test_yandex.
+    monkeypatch.setattr(watch.sources, "YANDEX_ENV", tmp_path / "yandex-env")
+    monkeypatch.delenv("YANDEX_USER", raising=False)
+    monkeypatch.delenv("YANDEX_APP_PASSWORD", raising=False)
 
 
 @pytest.fixture(autouse=True)

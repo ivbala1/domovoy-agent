@@ -29,6 +29,7 @@ from pathlib import Path
 
 from .common import TZ, load_env
 from .i18n import SOURCE_LANG, _, N_, language
+from .statefile import read_json
 
 PROJECTS_ROOT = Path.home() / ".claude" / "projects"
 CLIENTS_ROOT = Path.home() / ".agent-memory" / "clients"
@@ -385,11 +386,8 @@ def pin_record(session_id: str, state_dir: Path | None = None) -> dict:
         return {}
     key = hashlib.sha256(session_id.encode("utf-8", errors="surrogatepass")).hexdigest()
     path = (state_dir or _router_state_dir()) / "pins" / f"{key}.json"
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-        return {}
-    return data if isinstance(data, dict) else {}
+    # Файл роутера памяти, не наш: битый не откладываем.
+    return read_json(path, {}, quarantine=False)
 
 
 def pinned_scope(session_id: str, state_dir: Path | None = None) -> str:

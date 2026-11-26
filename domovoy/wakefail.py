@@ -81,6 +81,8 @@ UNITS = {
     "domovoy-avia.service": ("avia", "Сторож цены билетов"),
     # Яркие кометы (18.11.2026): тот же слот, что пишет сам domovoy.comets.
     "domovoy-comets.service": ("comets", "Проверка ярких комет"),
+    # Ночной снимок хранилища Obsidian (20.11.2026): причина в journalctl юнита.
+    "domovoy-vault.service": ("vault", "Ночной коммит хранилища"),
 }
 FRESH = timedelta(minutes=15)
 
@@ -101,8 +103,9 @@ def main(argv: list[str] | None = None) -> int:
                 return 0
         except ValueError:
             pass
-    note_wake_failure(slot, title, f"юнит {unit} упал или убит systemd до отправки "
-                           f"(journalctl --user -u {unit})", now)
+    if not note_wake_failure(slot, title, f"юнит {unit} упал или убит systemd до отправки "
+                                          f"(journalctl --user -u {unit})", now):
+        return 1        # ревью 20.11.2026: «сбой записан» без записи сторож не увидит
     print(f"domovoy.wakefail: {slot}: сбой записан")
     return 0
 
