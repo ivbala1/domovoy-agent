@@ -980,6 +980,7 @@ class CommitTests(VaultCase):
             self.assertEqual(rc, diary.OK)
             self.assertIn("git: закоммичено; не вошли файлы больше", out)
             self.assertIn("_attachments/дневник/2026/видео [1].mp4", out)
+            self.assertNotIn("уже в индексе git", out)
             names = self._git("-c", "core.quotePath=false", "show", "--name-status", "--format=", "HEAD")
             for expected in ("A\tДневник/2026/2026-10-04.md", "A\t_attachments/дневник/2026/фото.jpg",
                              "A\t_attachments/дневник/2026/видео 1.mp4"):
@@ -1043,6 +1044,8 @@ class CommitTests(VaultCase):
         self.assertIn("закоммичено; не вошли файлы больше", result)
         self.assertIn("_attachments/дневник/запись.m4a", result)
         self.assertIn("_attachments/дневник/подготовлен.bin", result)
+        self.assertIn("git commit без пути: _attachments/дневник/запись.m4a, _attachments/дневник/подготовлен.bin",
+                      result)
         names = self._git("-c", "core.quotePath=false", "show", "--name-only", "--format=", "HEAD")
         self.assertEqual(names.split(), ["_attachments/дневник/мелкое.jpg", "Дневник/2026/2026-10-04.md"])
         self.assertEqual(self._git("cat-file", "-s", "HEAD:_attachments/дневник/запись.m4a").strip(), "40")
@@ -1164,6 +1167,33 @@ class CommitTests(VaultCase):
         self.assertIn("заметка.md", names)
         self.assertNotIn("крупный.bin", names)
         self.assertNotIn(".tmp", names)
+
+    def test_commit_all_hint_for_big_file_known_to_git_works(self):
+        """BACKLOG 26.11.2026: файлу, уже известному git, одного .gitignore мало,
+        снимок продолжает его называть. Подсказка у такого файла называет ещё
+        `git rm --cached` и коммит без пути (с путём git взял бы файл с диска в
+        историю, ревью 27.11.2026), у нового файла её нет; сделанное по ней
+        снимок больше не валит."""
+        self._init()
+        known = self.vault / "запись.m4a"
+        known.write_bytes(b"x" * 40)
+        self._git("add", "-A")
+        self._git("commit", "-q", "-m", "база")
+        known.write_bytes(b"x" * 60)
+        new = self.vault / "новое.mp4"
+        new.write_bytes(b"y" * 70)
+        with patch.object(diary, "VAULT_MAX_FILE", 50):
+            result = diary.commit_vault(self.vault, "снимок")
+            self.assertIn("git commit без пути: запись.m4a; новое.mp4 (убрать", result)
+            # Сторож показывает Ивану первые 200 знаков сбоя снимка: подсказка
+            # известному git файлу идёт до имён и видна там целиком.
+            self.assertIn("git rm --cached и git commit без пути:", result[:200])
+            (self.vault / ".gitignore").write_text("*.m4a\n*.mp4\n", encoding="utf-8")
+            self.assertIn("без пути: запись.m4a", diary.commit_vault(self.vault, "снимок"))
+            self._git("rm", "-q", "--cached", "запись.m4a")
+            self._git("commit", "-q", "-m", "снять с учёта")
+            self.assertEqual(diary.commit_vault(self.vault, "снимок"), diary.NOTHING_TO_COMMIT)
+        self.assertEqual(known.stat().st_size, 60)
 
     def test_commit_all_without_git_is_a_failure(self):
         """Ревью 20.11.2026 (Codex): без git в хранилище снимка нет, это сбой для сторожа."""

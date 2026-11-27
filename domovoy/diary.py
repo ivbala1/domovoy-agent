@@ -734,14 +734,38 @@ def _skip_big(big: list[str]) -> list[str]:
     return [f":(exclude,literal){name}" for name in big]
 
 
-def _commit_answer(done: str, big: list[str]) -> str:
+def _known_to_git(git, big: list[str]) -> set[str]:
+    """Какие из крупных файлов есть в индексе git (у ночного снимка после reset
+    это HEAD): им одного .gitignore мало. Ненулевой код команды даёт пусто,
+    ответ тогда без этой подсказки."""
+    if not big:
+        return set()
+    r = git("ls-files", "-z", "--cached", "--", *(f":(literal){name}" for name in big))
+    return set(filter(None, r.stdout.split("\0"))) if r.returncode == 0 else set()
+
+
+def _commit_answer(done: str, big: list[str], known: set[str] = frozenset()) -> str:
     """Ответ коммита: с отсеянными крупными файлами это уже не COMMITTED и не
-    NOTHING_TO_COMMIT, команда commit отвечает ошибкой."""
+    NOTHING_TO_COMMIT, команда commit отвечает ошибкой. Файл, уже известный
+    git, .gitignore не убирает (BACKLOG 26.11.2026): ему подсказка с
+    `git rm --cached`, а ночной снимок начинает с reset и снятое без коммита
+    возвращает."""
     if not big:
         return done
-    return _("{done}; не вошли файлы больше {mb} МБ: {files} (убрать из хранилища, внести в .gitignore "
-             "или закоммитить руками)").format(
-        done=_(done), mb=VAULT_MAX_FILE // (1024 * 1024), files=", ".join(big))
+    # Известные git первыми, подсказка до имён: сторож показывает Ивану первые
+    # 200 знаков сбоя ночного снимка (wakefail.note_wake_failure). Коммит без
+    # пути: с путём git после rm --cached берёт файл с диска, и крупный уходит в историю.
+    parts = []
+    old = [name for name in big if name in known]
+    if old:
+        parts.append(_("уже в индексе git, убрать из хранилища или внести в .gitignore, "
+                       "затем git rm --cached и git commit без пути: {files}").format(files=", ".join(old)))
+    fresh = [name for name in big if name not in known]
+    if fresh:
+        parts.append(_("{files} (убрать из хранилища, внести в .gitignore или закоммитить руками)").format(
+            files=", ".join(fresh)))
+    return _("{done}; не вошли файлы больше {mb} МБ: {files}").format(
+        done=_(done), mb=VAULT_MAX_FILE // (1024 * 1024), files="; ".join(parts))
 
 
 def _status_paths(out: str, vault: Path) -> tuple[set[str], set[str], set[str], list[str]]:
@@ -808,10 +832,11 @@ def commit(vault: Path, message: str) -> str:
             if r.returncode != 0:
                 return _("git status не прошёл: {error}").format(error="\n".join(reason_lines(r, 200, use_stdout=False)))
             changed, dirty, fresh, big = _status_paths(r.stdout, vault)
+            known = _known_to_git(git, big)
             skip = _skip_big(big)
             paths = [p for p in COMMIT_PATHS if p in changed]
             if not paths:
-                return _commit_answer(NOTHING_TO_COMMIT, big)
+                return _commit_answer(NOTHING_TO_COMMIT, big, known)
             # Каталог с новыми файлами добавляется целиком; каталог только с
             # уже известными файлами через -u: так он не спотыкается о
             # .gitignore, если сам игнорируется, а файлы в нём уже в git.
@@ -824,7 +849,7 @@ def commit(vault: Path, message: str) -> str:
                     if r.returncode != 0:
                         return _("git add не прошёл: {error}").format(error="\n".join(reason_lines(r, 200)))
             if git("diff", "--cached", "--quiet", "--", *paths, *_NO_TMP, *skip).returncode == 0:
-                return _commit_answer(NOTHING_TO_COMMIT, big)
+                return _commit_answer(NOTHING_TO_COMMIT, big, known)
             # С путями после «--» в коммит идут только они: чужое, что уже лежит
             # в индексе, остаётся как было. Коммит с путями берёт известные git
             # файлы из рабочего дерева сам, поэтому отсев крупных нужен и здесь.
@@ -835,7 +860,7 @@ def commit(vault: Path, message: str) -> str:
         return _("git занят другим запуском (фото или запись), коммит отложен: {error}").format(error=e)
     except (OSError, subprocess.TimeoutExpired) as e:
         return _("git недоступен: {error}").format(error=type(e).__name__)
-    return _commit_answer(COMMITTED, big)
+    return _commit_answer(COMMITTED, big, known)
 
 
 def commit_vault(vault: Path, message: str) -> str:
@@ -863,6 +888,7 @@ def commit_vault(vault: Path, message: str) -> str:
             if r.returncode != 0:
                 return _("git ls-files не прошёл: {error}").format(error="\n".join(reason_lines(r, 200)))
             big = [name for name in dict.fromkeys(filter(None, r.stdout.split("\0"))) if _is_big(vault / name)]
+            known = _known_to_git(git, big)
             r = git("add", "-A", "--", ".", *_NO_TMP, *_skip_big(big))
             if r.returncode != 0:
                 return _("git add не прошёл: {error}").format(error="\n".join(reason_lines(r, 200)))
@@ -875,7 +901,7 @@ def commit_vault(vault: Path, message: str) -> str:
         return _("git занят другим запуском (фото или запись), коммит отложен: {error}").format(error=e)
     except (OSError, subprocess.TimeoutExpired) as e:
         return _("git недоступен: {error}").format(error=type(e).__name__)
-    return _commit_answer(COMMITTED if committed else NOTHING_TO_COMMIT, big)
+    return _commit_answer(COMMITTED if committed else NOTHING_TO_COMMIT, big, known)
 
 
 # --- сводка недели -------------------------------------------------------

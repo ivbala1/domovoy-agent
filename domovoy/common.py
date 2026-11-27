@@ -136,6 +136,25 @@ def read_workshop_target() -> tuple[int, int] | None:
     return chat_id, thread_id
 
 
+def read_topic(name: str) -> tuple[int, int]:
+    """Тема группы по имени из DOMOVOY_TOPICS («Имя=чат:тема» через запятую):
+    помощники Домового по направлениям (проба 27.11.2026). Нет имени или не
+    числа: ConfigError (адресат неверный хуже недоставленного)."""
+    for pair in os.environ.get("DOMOVOY_TOPICS", "").split(","):
+        key, sep, where = pair.strip().partition("=")
+        if not sep or key.strip().casefold() != name.casefold():
+            continue
+        chat, sep, thread = where.strip().partition(":")
+        try:
+            chat_id, thread_id = int(chat), int(thread)
+        except ValueError:
+            raise ConfigError(f"DOMOVOY_TOPICS: тема {name} не в виде чат:тема") from None
+        if not sep or chat_id == 0 or thread_id <= 0:
+            raise ConfigError(f"DOMOVOY_TOPICS: тема {name} недопустима")
+        return chat_id, thread_id
+    raise ConfigError(f"тема {name} не настроена (DOMOVOY_TOPICS)")
+
+
 def workshop_note() -> str:
     """Начало события мастерской: наряд из лички, подготовка, поиск, поручение."""
     return _("Ты в мастерской Домового: сначала прочитай {workshop_file} (правила мастерской, "

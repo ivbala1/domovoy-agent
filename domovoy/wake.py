@@ -98,7 +98,7 @@ def in_window(now_local: datetime, slot: str) -> bool:
 def build_prompt(slot: str, today: date, prompt_file: str, journal_dir: str) -> tuple[str, str]:
     """(title, prompt). Только дата и момент дня: режимов (будни, выходной,
     разбор недели) в коде нет, что сейчас полезно, решает агент по промту,
-    журналу, календарю и инбоксу (указание Ивана 13.09.2026). ⚠️ Имена
+    журналу и календарю (указание Ивана 13.09.2026; инбокс закрыт 27.11.2026). ⚠️ Имена
     заказчиков в тексте запрещены: первое сообщение сессии закрепляет проект."""
     day = _("{date} ({weekday})").format(date=today.isoformat(), weekday=_(WEEKDAYS_RU[today.weekday()]))
     common = _(
