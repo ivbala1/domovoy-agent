@@ -12,7 +12,7 @@ domovoy-sync.path сразу после записи в данные, domovoy-sy
 сделанные руками локальные коммиты ветки отправляются вместе с данными.
 
 Конфликт (одни и те же строки правили на двух машинах) не решается: rebase
-откатывается, свой коммит остаётся локально, в личный диалог уходит одно
+откатывается, свой коммит остаётся локально, в тему неполадок (нет её: в личку) уходит одно
 сообщение с именами файлов, сводит человек. О том же конфликте повторно не
 пишем. Файл с маркерами конфликта (так кончается autostash, чью правку
 подтянутое задело) не коммитится никогда, в том числе после `git add`, а
@@ -23,7 +23,7 @@ domovoy-sync.path сразу после записи в данные, domovoy-sy
 Rebase, оборванный таймаутом git, откатывается в том же прогоне; если
 незаконченный rebase или merge уже лежал на входе или начался во время
 прогона (обрыв службы, ручная работа, сессия по скиллу), его синхронизация не
-трогает: ждёт его конца и пишет об этом в личный диалог один раз на операцию.
+трогает: ждёт его конца и пишет об этом в тему неполадок (нет её: в личку) один раз на операцию.
 
 Незакоммиченная правка вне данных (код на ПК) при новых коммитах на GitHub
 останавливает rebase: autostash спрятал бы и вернул её вместе с данными, при
@@ -35,7 +35,7 @@ Rebase, оборванный таймаутом git, откатывается в
 
 Остальные сбои (не та ветка, GitHub недоступен, отправка отклонена, ошибка
 git) повторяет следующий прогон молча; FAIL_NOTIFY_AFTER таких прогонов
-подряд (около двух часов по таймеру) дают одно сообщение в личный диалог на
+подряд (около двух часов по таймеру) дают одно сообщение в тему неполадок (нет её: в личку) на
 всю полосу сбоев, даже если текст ошибки меняется; удачный прогон счёт
 сбрасывает.
 
@@ -57,7 +57,7 @@ from typing import NamedTuple
 
 from . import proc
 from .common import (REPO_ROOT, STATE_ROOT, TZ, ConfigError, bot_endpoint, load_env, post_event, read_target,
-                     reason_lines)
+                     fault_target, post_or_back, reason_lines)
 from .i18n import _
 from .statefile import flock, read_json, write_json
 
@@ -257,23 +257,24 @@ def data_lock(wait: float | None = None) -> Iterator[bool]:
 
 
 def _notify_once(state_name: str, key: str, title: str, text: str) -> None:
-    """Одно сообщение в личный диалог без пробуждения на один и тот же ключ:
+    """Одно сообщение без пробуждения (тема неполадок, нет её: личка) на один и тот же ключ:
     синхронизация идёт раз в 15 минут, а сообщать о стоящей надо один раз."""
     state_file = STATE_DIR / state_name
     if read_json(state_file, {}).get("key") == key:
         return
     try:
-        chat_id, thread_id = read_target()
+        dm = read_target()
     except ConfigError as e:
         print(f"domovoy.sync: сообщить «{title}» некуда: {e}", file=sys.stderr)
         return
+    chat_id, thread_id = fault_target(*dm, text)
     # Без звука, как неполадки сторожа и слушателя (решение Ивана 04.11.2026, C48).
     payload: dict = {"source": _("синхронизация"), "title": title, "text": text, "wake": False,
                      "chat_id": chat_id, "silent": True}
     if thread_id is not None:
         payload["thread_id"] = thread_id
     url, secret = bot_endpoint()
-    ok, info = post_event(url, secret, payload)
+    ok, info = post_or_back(url, secret, payload, dm, post=post_event)
     if ok:
         STATE_DIR.mkdir(parents=True, exist_ok=True)
         write_json(state_file, {"key": key})

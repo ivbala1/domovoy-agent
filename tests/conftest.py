@@ -130,3 +130,9 @@ def _no_network():
         yield
     if tried:
         pytest.fail(f"тест пытался соединиться по сети: {tried}")
+
+
+@pytest.fixture(autouse=True)
+def _no_live_topics(monkeypatch):
+    """DOMOVOY_TOPICS из живого .env не уводит сообщения тестов в темы."""
+    monkeypatch.delenv("DOMOVOY_TOPICS", raising=False)

@@ -1,8 +1,9 @@
 """Общее для пробуждений, сторожа и синхронизации: пути, пояс, адресат, событие боту.
 
 Бот claude-tg-bot для Домового только транспорт: Домовой шлёт ему POST /event,
-а разговор идёт обычной Claude-сессией личного диалога. Больше Домовой о боте
-ничего не знает.
+а разговор идёт обычной Claude-сессией личного диалога. Готовый текст без
+карточки шлёт командой бота `claude_tg_bot.notify` (`bot_notify`), отложенные
+отклики читает командой `claude_tg_bot.otklik`; импорта бота нет.
 """
 from __future__ import annotations
 
@@ -10,6 +11,7 @@ import hashlib
 import os
 import re
 import subprocess
+import sys
 import time
 import uuid
 from collections.abc import Callable, Iterable
@@ -17,9 +19,10 @@ from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import httpx
-from dotenv import load_dotenv
+from dotenv import dotenv_values, load_dotenv
 
 from .i18n import N_, _, env_file_value
+from .proc import run as proc_run
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 PROMPT_FILE = REPO_ROOT / "prompt.md"
@@ -34,6 +37,10 @@ CONTACTS_FILE = REPO_ROOT / "data" / "voronka.md"
 # живёт вне репозитория: в git ему не место, и сессия claude сторожа не должна
 # стартовать внутри репозитория с его CLAUDE.md.
 STATE_ROOT = Path(os.environ.get("XDG_STATE_HOME", "").strip() or Path.home() / ".local" / "state") / "domovoy"
+# Клон бота: его команды (`claude_tg_bot.otklik`, `claude_tg_bot.notify`) Домовой зовёт
+# программой из venv бота, не импортом. Только из окружения, .env не читается.
+BOT_DIR = Path(os.environ.get("DOMOVOY_BOT_DIR", "").strip() or Path.home() / "src" / "claude-tg-bot")
+NOTIFY_TIMEOUT = 120
 
 
 
@@ -188,6 +195,37 @@ def read_topic(name: str) -> tuple[int, int]:
     raise ConfigError(f"тема {name} не настроена (DOMOVOY_TOPICS)")
 
 
+def topic_or(name: str, chat_id: int, thread_id: int | None) -> tuple[int, int | None]:
+    """Тема name из DOMOVOY_TOPICS, а нет её или задана с ошибкой: (chat_id,
+    thread_id), обычно личка. Для сообщений без ответа: кометы, неполадки
+    (слова Ивана 27.11.2026)."""
+    try:
+        return read_topic(name)
+    except ConfigError as e:
+        if "не настроена" not in str(e):   # опечатка в .env не должна молча вести в личку навсегда
+            print(f"domovoy: {e}, сообщение идёт по запасному адресу", file=sys.stderr)
+        return chat_id, thread_id
+
+
+# Потерянный вход Telegram: сторож «сессия Telegram не авторизована», «нет … с
+# ключами Telegram», «нет … строки сессии», «TELEGRAM_API_ID не число», отзыв
+# ключа и ошибки 401 Telethon (AuthKeyUnregistered, AuthKeyDuplicated,
+# SessionRevoked, SessionExpired, UserDeactivated, ActiveUserRequired,
+# UnauthorizedError); слушатель «не авторизована» и «--login». Без входа
+# Домовой глохнет: это в личку.
+LOGIN_LOST = ("не авторизована", "--login", "ключами Telegram", "строки сессии", "API_ID не число", "AuthKey",
+              "SessionRevoked", "SessionExpired", "UserDeactivated", "ActiveUserRequired", "UnauthorizedError")
+
+
+def fault_target(chat_id: int, thread_id: int | None, text: str) -> tuple[int, int | None]:
+    """Адрес неполадки сторожа, слушателя и синхронизации: тема «неполадки» из
+    DOMOVOY_TOPICS (на ПК тема «Tg-bot», слова Ивана 27.11.2026), потерянный
+    вход Telegram и ненастроенная тема: (chat_id, thread_id)."""
+    if any(mark in text for mark in LOGIN_LOST):
+        return chat_id, thread_id
+    return topic_or("неполадки", chat_id, thread_id)
+
+
 def workshop_note() -> str:
     """Начало события мастерской: наряд из лички, подготовка, поиск, поручение."""
     return _("Ты в мастерской Домового: сначала прочитай {workshop_file} (правила мастерской, "
@@ -254,6 +292,67 @@ def post_event(url: str, secret: str, payload: dict,
         if r.status_code != 200:
             return False, f"{r.status_code} {r.text[:200]}"
         return True, r.text[:200]
+
+
+def post_or_back(url: str, secret: str, payload: dict, back: tuple[int, int | None],
+                 post: Callable[..., tuple[bool, str]] = post_event) -> tuple[bool, str]:
+    """post_event, а бот отказал явно (ответ 4xx или 502 после повтора: тему
+    удалили, чат не разрешён): тот же payload по адресу back (личка), чтобы
+    неполадка не пропала молча. Таймаут и 503 не повторяются: событие могло
+    уйти, дубль хуже; так же тема отказала у machine_notify Свода и у хода
+    перезапусков бота. post: post_event модуля вызывающего (его подменяют тесты)."""
+    ok, info = post(url, secret, payload)
+    if ok or (payload.get("chat_id"), payload.get("thread_id")) == back:
+        return ok, info
+    code = info[:3]
+    if not (code.isdecimal() and (code[0] == "4" or code == "502")):
+        return ok, info
+    again = {k: v for k, v in payload.items() if k != "thread_id"}
+    again["chat_id"] = back[0]
+    if back[1] is not None:
+        again["thread_id"] = back[1]
+    ok, second = post(url, secret, again)
+    print(f"domovoy: тема {payload.get('chat_id')}:{payload.get('thread_id')} отказала ({info}), "
+          f"по запасному адресу {'ушло' if ok else 'тоже нет: ' + second}", file=sys.stderr)
+    return ok, second if ok else f"тема: {info}; запасной адрес: {second}"
+
+
+def bot_env() -> dict[str, str]:
+    """Окружение для команды бота без переменных из .env Домового: бот читает
+    свой .env без перекрытия, и совпавшее имя молча подменило бы его настройку."""
+    try:
+        own = set(dotenv_values(REPO_ROOT / ".env"))
+    except (OSError, ValueError):
+        own = set()
+    return {k: v for k, v in os.environ.items() if k not in own}
+
+
+def bot_notify(chat_id: int, thread_id: int | None, text: str, *, silent: bool = False,
+               timeout: float = NOTIFY_TIMEOUT) -> tuple[bool, str]:
+    """Сообщение как есть командой бота `claude_tg_bot.notify`: без карточки
+    «🔔» и обрезки /event, длинное частями, прямо в Bot API, даже когда сам бот
+    лежит (сторож Immich, перенос из бота 27.11.2026). Чат только из чатов бота
+    (так проверяет notify). (True, "") ушло; (False, причина) нет или неизвестно:
+    срок вышел, когда часть могла уйти, и повтор вызывающего даст дубль, а не
+    потерю."""
+    args = [str(BOT_DIR / ".venv" / "bin" / "python"), "-m", "claude_tg_bot.notify", "--chat-id", str(chat_id)]
+    if thread_id is not None:
+        args += ["--thread-id", str(thread_id)]
+    if silent:
+        args.append("--silent")
+    try:
+        done = proc_run([*args, "--", text], cwd=BOT_DIR, timeout=timeout, env=bot_env())
+    except subprocess.TimeoutExpired:
+        return False, f"notify не ответил за {timeout:.0f} с"
+    except OSError as e:
+        return False, f"notify не запустился: {type(e).__name__}"
+    if done.returncode == 0:
+        if done.stderr.strip():
+            # «часть не подтверждена, могла дойти» и подобное: в журнал вызывающего.
+            print(done.stderr.strip()[:500], file=sys.stderr)
+        return True, ""
+    why = reason_lines(done, 300)
+    return False, f"notify код {done.returncode}" + (f": {why[0]}" if why else "")
 
 
 # Строки git, которые идут раньше причины и сами её не называют (ревью
