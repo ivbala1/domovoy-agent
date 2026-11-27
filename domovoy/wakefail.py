@@ -169,6 +169,11 @@ STREAK_UNITS = {
     "domovoy-poruch.service": ("poruch", "Поручения на время"),
     # Дела из личных чатов (27.11.2026): таймер раз в 10 минут.
     "domovoy-lichka.service": ("lichka", "Дела из личных чатов"),
+    # Сторожа Immich (27.11.2026, слово Ивана «сообщать, не особенно громко»):
+    # сообщение в тему «неполадки» без звука; uptime падает, когда тема Immich
+    # не приняла сообщение, relay ещё и при отказе входа по ssh.
+    "domovoy-immich-uptime.service": ("immich_uptime", "Проверка доступности Immich"),
+    "domovoy-immich-relay.service": ("immich_relay", "Отчёты градуации Immich"),
 }
 # Result юнита (systemctl show) простыми словами.
 RESULTS = {"exit-code": "завершился с ошибкой", "timeout": "не уложился в срок и остановлен",

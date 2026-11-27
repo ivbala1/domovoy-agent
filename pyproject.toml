@@ -9,7 +9,7 @@ dependencies = [
     "httpx>=0.27",
     "pillow>=10",
     "python-dotenv>=1.0",
-    "telethon>=1.36",
+    "telethon>=1.44",  # messages.GetForumTopicsRequest у сводки чатов, как у бота
 ]
 
 [project.optional-dependencies]
@@ -19,8 +19,11 @@ dev = ["pytest>=8"]
 requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
-[tool.setuptools]
-packages = ["domovoy", "domovoy.immich"]
+# Пакеты находятся сами: открытая копия идёт без части подпакетов (сводка чатов),
+# и явный список с ними ломал бы её установку.
+[tool.setuptools.packages.find]
+include = ["domovoy", "domovoy.*"]
+namespaces = false
 
 [tool.setuptools.package-data]
 domovoy = ["*.md", "locales/*.json"]

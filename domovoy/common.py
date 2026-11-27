@@ -341,7 +341,9 @@ def bot_notify(chat_id: int, thread_id: int | None, text: str, *, silent: bool =
     if silent:
         args.append("--silent")
     try:
-        done = proc_run([*args, "--", text], cwd=BOT_DIR, timeout=timeout, env=bot_env())
+        # Текст через stdin, не аргументом: argv виден всем в списке процессов, а
+        # у сводки чатов там пересказ личной переписки (ревью 27.11.2026).
+        done = proc_run(args, input=text, cwd=BOT_DIR, timeout=timeout, env=bot_env())
     except subprocess.TimeoutExpired:
         return False, f"notify не ответил за {timeout:.0f} с"
     except OSError as e:
