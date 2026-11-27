@@ -163,6 +163,20 @@ class RuleTextTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         self.assertGreater(pp.rules_total(root)["тексты событий в коде"], 1000)
 
+    def test_event_text_in_module_constant_counted(self):
+        """Текст события, вынесенный из функции в константу модуля, остаётся в счёте
+        (27.11.2026 выпали poruch.TOPIC_PROMPT и watch.AGENT_PROMPT_WHO); чужие
+        константы, которые функция не зовёт, не считаются."""
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root / "domovoy").mkdir()
+            (root / "domovoy" / "poruch.py").write_text(
+                'TOPIC = N_("абв")\nOTHER = "не событие"\n\n'
+                'def payload(item):\n    """док"""\n    return _(TOPIC).format(x="гд")\n',
+                encoding="utf-8")
+            got = pp.rules_total(root)["тексты событий в коде"]
+        self.assertEqual(got, len("абвгд".encode()))
+
 
 if __name__ == "__main__":
     unittest.main()

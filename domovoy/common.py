@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import subprocess
 import time
 import uuid
@@ -94,6 +95,26 @@ EXPIRED = "срок события вышел, не отправлено"
 
 class ConfigError(Exception):
     pass
+
+
+_SENTENCE_END = re.compile(r"[.!?…](?=\s|$)")
+
+
+def clip(line: str, limit: int) -> str:
+    """Не длиннее limit и не посреди слова: по слову с «…», а по концу предложения,
+    только если он у самого предела (иначе пропал бы весь хвост с выводом). 27.11.2026
+    8 из 9 строк «Себе:» длиной в предел обрывались на полуслове."""
+    if len(line) <= limit:
+        return line
+    ends = [m.end() for m in _SENTENCE_END.finditer(line[:limit + 1]) if m.end() <= limit]
+    if ends and ends[-1] >= limit * 9 // 10:
+        return line[:ends[-1]]
+    head = line[:limit - 1]
+    if not line[limit - 1].isspace():   # слово у самого предела целое: не отбрасывать его
+        cut = re.search(r"\s\S*\Z", head)   # любой пробельный: просмотр сторожа несёт табуляцию и переносы
+        head = head[:cut.start()] if cut else head
+    head = re.sub(r"[\s,;:-]+$", "", head)
+    return (head or line[:limit - 1]) + "…"
 
 
 def load_env() -> None:

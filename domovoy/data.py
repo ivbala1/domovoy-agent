@@ -44,7 +44,7 @@ import sys
 from pathlib import Path
 
 from . import promptparts as pp
-from .common import REPO_ROOT
+from .common import REPO_ROOT, clip
 from .statefile import write_atomic
 
 # Что считается общими данными: те же пути, что коммитит синхронизация.
@@ -97,7 +97,7 @@ def parse_blocks(text: str) -> list[tuple[str, str]]:
 
 def _excerpt(text: str) -> str:
     line = text.strip().splitlines()[0] if text.strip() else ""
-    return line[:60]
+    return clip(line, 60)
 
 
 def apply_edit(current: str, blocks: list[tuple[str, str]]) -> str:

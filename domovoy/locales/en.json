@@ -78,6 +78,7 @@
  "Журнал за {days} дней не прочитан: незакрытые «В приложение» найди по журналу сам.": "The journal for {days} days was not read: find open “To the app” items in the journal yourself.",
  "За {day} реплик владельца в других сессиях на этой машине нет.": "No owner's messages in other sessions on this machine for {day}.",
  "Кадры за {date}": "Photos for {date}",
+ "Наряд «{name}», часть {part} из {max}, последняя: остаток назови строкой в итоге.": "Job \"{name}\", part {part} of {max}, the last one: name what is left as a line in the result.",
  "Наряд «{name}», часть {part} из {max}: следующую ставь с --name {name} --part {next}.": "Job \"{name}\", part {part} of {max}: queue the next one with --name {name} --part {next}.",
  "Наряд: {first}": "Job: {first}",
  "Незакрытые «В приложение» за {days} дней (собрал код по журналу, заново не искать):\n{lines}": "Open “To the app” items for {days} days (collected by code from the journal, do not search again):\n{lines}",

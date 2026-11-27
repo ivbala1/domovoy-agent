@@ -34,14 +34,14 @@ _KEY = re.compile(r"[^\s|#`-][^:|`\n]{0,30}: \S+\s*$")   # строка данн
 RULE_FILES = ("data/popravki.md", "workshop.md", "diary.md", "domovoy/watch_rules.md")
 # Тексты событий для модели: функции, чьи строки уходят в событие, или (None)
 # все строки в _() модуля.
-EVENT_FUNCS = {"domovoy/wake.py": ("build_prompt", "app_note", "sync_warning"),
+EVENT_FUNCS = {"domovoy/wake.py": ("build_prompt", "app_note", "sync_warning", "job_prompt"),
                "domovoy/common.py": ("workshop_note",),
                "domovoy/poruch.py": ("payload",),
-               "domovoy/watch.py": ("build_agent_prompt",),
+               "domovoy/watch.py": ("build_agent_prompt", "context_block"),
+               "domovoy/avia.py": ("build_brief",),
                "domovoy/listen.py": ("bare_prompt",),
                "domovoy/interview.py": ("payload",),
                "domovoy/wakenotes.py": None}
-_WATCH_CONSTS = ("LOUD_RULE", "NO_ACTION")
 
 
 @dataclass
@@ -146,18 +146,24 @@ def data_header(text: str) -> str:
 
 def _event_strings(path: Path, funcs: tuple[str, ...] | None) -> int:
     """Байты строковых литералов текстов событий: внутри названных функций
-    (без докстринга) или, при None, в вызовах _() и N_() по всему модулю."""
+    (без докстринга) и в константах модуля, которые они зовут по имени (текст,
+    вынесенный из функции в константу, из счёта не выпадает; 27.11.2026 так
+    выпал poruch.TOPIC_PROMPT), или, при None, в вызовах _() и N_() по всему модулю."""
     tree = ast.parse(path.read_text(encoding="utf-8"))
     nodes: list[ast.AST] = []
-    for n in ast.walk(tree):
-        if funcs is None:
-            if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id in ("_", "N_") and n.args:
-                nodes.append(n.args[0])
-        elif isinstance(n, ast.FunctionDef) and n.name in funcs:
-            nodes += n.body[1:] if ast.get_docstring(n) else n.body
-        elif (isinstance(n, ast.Assign) and path.name == "watch.py"
-              and any(isinstance(t, ast.Name) and t.id in _WATCH_CONSTS for t in n.targets)):
-            nodes.append(n.value)
+    if funcs is None:
+        nodes = [n.args[0] for n in ast.walk(tree) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
+                 and n.func.id in ("_", "N_") and n.args]
+    else:
+        consts = {t.id: n.value for n in tree.body if isinstance(n, ast.Assign)
+                  for t in n.targets if isinstance(t, ast.Name)}
+        used: set[str] = set()
+        for n in ast.walk(tree):
+            if isinstance(n, ast.FunctionDef) and n.name in funcs:
+                body = n.body[1:] if ast.get_docstring(n) else n.body
+                nodes += body
+                used |= {x.id for b in body for x in ast.walk(b) if isinstance(x, ast.Name) and x.id in consts}
+        nodes += [consts[name] for name in sorted(used)]
     return sum(len(c.value.encode("utf-8")) for node in nodes for c in ast.walk(node)
                if isinstance(c, ast.Constant) and isinstance(c.value, str))
 

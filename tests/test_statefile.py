@@ -8,6 +8,7 @@ import errno
 import importlib
 import json
 import os
+import time
 from datetime import date, datetime
 from pathlib import Path
 
@@ -179,6 +180,22 @@ def test_flock_wait_and_timeout(tmp_path):
                 pass
     with statefile.flock(lock, 0):
         pass
+
+
+def test_try_lock_waits_then_gives_up(tmp_path):
+    """try_lock со сроком: ждёт до wait и отвечает False; TimeoutError из тела
+    наружу как есть, не «занято»."""
+    lock = tmp_path / "x.lock"
+    with statefile.flock(lock):
+        t0 = time.monotonic()
+        with statefile.try_lock(lock, 0.2) as got:
+            assert got is False
+        assert time.monotonic() - t0 >= 0.2
+    with statefile.try_lock(lock, 0.2) as got:
+        assert got is True
+    with pytest.raises(TimeoutError):
+        with statefile.try_lock(lock, 0.2):
+            raise TimeoutError("сеть")
 
 
 # --- файлы состояния вызывающих ----------------------------------------------

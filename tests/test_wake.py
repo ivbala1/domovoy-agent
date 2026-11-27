@@ -619,6 +619,10 @@ class WorkshopWakeTests(unittest.TestCase):
                 self.assertEqual((code, payload["key"]), (0, "workshop:mail-1:p2"))
                 self.assertIn("(часть 2)", payload["title"])
                 self.assertIn("--name mail-1 --part 3", payload["prompt"])
+                code, post = self._run(["--job", "--brief-file", str(brief), "--name", "mail-1", "--part", "3"], **ws)
+                self.assertEqual(code, 0)   # последняя не зовёт запрещённую четвёртую (Codex 27.11.2026)
+                self.assertNotIn("--part 4", post.call_args.args[2]["prompt"])
+                self.assertIn("последняя", post.call_args.args[2]["prompt"])
                 with patch.dict(os.environ, _env(DOMOVOY_CHAT_ID="183", **ws), clear=True), \
                         patch.object(wake, "load_env"), \
                         patch.object(wake, "post_event", return_value=(True, '{"ok": true, "duplicate": true}')):

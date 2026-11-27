@@ -201,6 +201,20 @@ def _part_blocked(now: datetime) -> bool:
     return any(start <= hm < end for start, end in NO_PART_WINDOWS)
 
 
+def job_prompt(brief: str, name: str | None, part: int) -> str:
+    """Текст наряда для модели (в счёте текстов правил, promptparts.EVENT_FUNCS)."""
+    prompt = _("[Наряд мастерской] {note}\n\nНаряд:\n{brief}").format(note=workshop_note(), brief=brief)
+    if name:
+        # Номер части агенту виден только здесь: заголовок события ему не приходит.
+        if part < MAX_PARTS:
+            prompt += "\n\n" + _("Наряд «{name}», часть {part} из {max}: следующую ставь с --name {name} "
+                                   "--part {next}.").format(name=name, part=part, max=MAX_PARTS, next=part + 1)
+        else:   # следующую код не примет: остаток строкой в итоге (Codex 27.11.2026)
+            prompt += "\n\n" + _("Наряд «{name}», часть {part} из {max}, последняя: остаток назови строкой "
+                                   "в итоге.").format(name=name, part=part, max=MAX_PARTS)
+    return prompt
+
+
 def _post_job(args: argparse.Namespace, workshop: tuple[int, int] | None) -> int:
     """Наряд из лички в мастерскую (проект 22.10.2026): текст наряда пишет
     личка в файл, событие с секретом шлёт этот скрипт, агенту секрет не виден.
@@ -243,12 +257,7 @@ def _post_job(args: argparse.Namespace, workshop: tuple[int, int] | None) -> int
     title = _("Наряд: {first}").format(first=first)
     if args.part > 1:
         title = _("{title} (часть {part})").format(title=title, part=args.part)
-    prompt = _("[Наряд мастерской] {note}\n\nНаряд:\n{brief}").format(note=workshop_note(), brief=brief)
-    if args.name:
-        # Номер части агенту виден только здесь: заголовок события ему не приходит.
-        prompt += "\n\n" + _("Наряд «{name}», часть {part} из {max}: следующую ставь с --name {name} "
-                               "--part {next}.").format(name=args.name, part=args.part, max=MAX_PARTS,
-                                                       next=args.part + 1)
+    prompt = job_prompt(brief, args.name, args.part)
     payload = {"source": _("Домовой"), "title": title, "text": "", "wake": True, "prompt": prompt,
                "chat_id": chat_id, "thread_id": thread_id, "fresh": True, "silent": True,
                "notice": False, "expires_in": 24 * 3600}
@@ -428,7 +437,7 @@ def main(argv: list[str] | None = None) -> int:
         # сутки распухает (14.09: 666 тысяч токенов контекста, 3,5 $ за ход).
         payload["fresh"] = True
         # Утро без звука: уведомление и все сообщения рана приходят тихо, Иван
-        # может ещё спать (просьба Ивана 09.10.2026). Вечер и сторож со звуком.
+        # может ещё спать (просьба Ивана 09.10.2026). Вечер со звуком; сторож с 26.10.2026 тихий, звук включает ран (`watch.LOUD_RULE`).
         payload["silent"] = True
         # Вопросы утра делами: ответ продолжает разговор с момента вопроса
         # (опыт В1, решение Ивана 26.10.2026; бот: docs/design-2026-10-26-v1.md).
