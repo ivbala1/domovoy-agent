@@ -41,6 +41,7 @@ EVENT_FUNCS = {"domovoy/wake.py": ("build_prompt", "app_note", "sync_warning", "
                "domovoy/avia.py": ("build_brief",),
                "domovoy/listen.py": ("bare_prompt",),
                "domovoy/interview.py": ("payload",),
+               "domovoy/sms.py": ("build_prompt",),
                "domovoy/wakenotes.py": None}
 
 
