@@ -55,15 +55,6 @@ class LanguageTests(unittest.TestCase):
         i18n.set_language("xx")
         self.assertEqual(i18n._("Строка"), "Строка")
 
-    def test_plural(self) -> None:
-        forms_ru, forms_en = ("минута", "минуты", "минут"), ("minute", "minutes")
-        i18n.set_language("ru")
-        self.assertEqual([i18n.plural(n, forms_ru, forms_en) for n in (1, 2, 5, 11, 21, 22, 25)],
-                         ["минута", "минуты", "минут", "минут", "минута", "минуты", "минут"])
-        i18n.set_language("en")
-        self.assertEqual([i18n.plural(n, forms_ru, forms_en) for n in (1, 2, 21)],
-                         ["minute", "minutes", "minutes"])
-
 
 class CatalogTests(unittest.TestCase):
     def test_english_catalog_complete(self) -> None:

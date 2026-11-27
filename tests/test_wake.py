@@ -7,7 +7,7 @@ import sys
 import tempfile
 import unittest
 from types import SimpleNamespace
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
@@ -616,7 +616,11 @@ class WorkshopWakeTests(unittest.TestCase):
                 dt.now.return_value = _at(11, 0)
                 code, post = self._run(["--job", "--brief-file", str(brief), "--name", "mail-1", "--part", "2"], **ws)
                 payload = post.call_args.args[2]
-                self.assertEqual((code, payload["key"]), (0, "workshop:mail-1:p2"))
+                # Срок в ключе: истёкшую в очереди часть можно поставить заново под тем же именем.
+                self.assertEqual((code, payload["key"]), (0, f"workshop:mail-1:p2:{int(_at(13, 30).timestamp())}"))
+                # Начать до окна запрета, а не сутки (ревью 27.11.2026): иначе ждёт занятую тему до поиска.
+                self.assertEqual(payload["expires_at"], _at(13, 30).timestamp())
+                self.assertNotIn("expires_in", payload)
                 self.assertIn("(часть 2)", payload["title"])
                 self.assertIn("--name mail-1 --part 3", payload["prompt"])
                 code, post = self._run(["--job", "--brief-file", str(brief), "--name", "mail-1", "--part", "3"], **ws)
@@ -639,6 +643,18 @@ class WorkshopWakeTests(unittest.TestCase):
                     post.assert_not_called()
                 code, post = self._run(["--job", "--brief-file", str(brief), "--name", "mail-1"], **ws)
                 self.assertEqual((code, post.call_args.args[2]["key"]), (0, "workshop:mail-1:p1"))
+                self.assertEqual(post.call_args.args[2]["expires_in"], 24 * 3600)
+                dt.now.return_value = _at(15, 30)       # после дневного окна: до 05:00 завтра
+                code, post = self._run(["--job", "--brief-file", str(brief), "--name", "mail-1", "--part", "2"], **ws)
+                self.assertEqual(post.call_args.args[2]["expires_at"], (_at(5, 0) + timedelta(days=1)).timestamp())
+                dt.now.return_value = _at(13, 15)       # до срока 15 минут: часть истекла бы в очереди
+                code, post = self._run(["--job", "--brief-file", str(brief), "--name", "mail-1", "--part", "2"], **ws)
+                self.assertEqual(code, 1)
+                post.assert_not_called()
+                dt.now.return_value = _at(14, 0)        # --force: окно и срок не держат
+                code, post = self._run(["--job", "--brief-file", str(brief), "--name", "mail-1", "--part", "2",
+                                        "--force"], **ws)
+                self.assertEqual((code, post.call_args.args[2]["expires_in"]), (0, 24 * 3600))
 
     def test_prep_goes_to_workshop_quiet_with_deadline(self):
         """Подготовка 06:30 (решение Ивана 03.11.2026): мастерская, свежая сессия,

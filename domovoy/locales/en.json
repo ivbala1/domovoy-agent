@@ -57,6 +57,7 @@
  "{name}: файл дня не читается (не UTF-8), сказать владельцу": "{name}: day file is unreadable (not UTF-8), tell the owner",
  "{name}: файл менялся {retries} раза подряд во время записи": "{name}: file changed {retries} times in a row during the write",
  "{name}: файла дня нет": "{name}: no day file",
+ "{text}\n… обрезано ({hint})": "{text}\n… truncated ({hint})",
  "{time} (записано {date})": "{time} (recorded {date})",
  "{title} (пробный запуск)": "{title} (dry run)",
  "{title} (часть {part})": "{title} (part {part})",

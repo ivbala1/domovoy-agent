@@ -1159,12 +1159,14 @@ class CommitTests(VaultCase):
         (self.vault / "крупный.bin").write_bytes(b"x" * 100)
         (self.vault / "остаток.md.x1.tmp").write_text("о", encoding="utf-8")
         self._git("add", "-f", "--", "крупный.bin", "остаток.md.x1.tmp")
-        (self.vault / "заметка.md").write_text("з\n", encoding="utf-8")
+        # Не «заметка.md»: на маке регистр имён не различается, и такая
+        # правка ушла бы в «Заметка.md» из _init.
+        (self.vault / "новая.md").write_text("з\n", encoding="utf-8")
         with patch.object(diary, "VAULT_MAX_FILE", 50):
             result = diary.commit_vault(self.vault, "снимок")
         self.assertIn("крупный.bin", result)
         names = self._git("-c", "core.quotePath=false", "show", "--name-only", "--format=", "HEAD")
-        self.assertIn("заметка.md", names)
+        self.assertIn("новая.md", names)
         self.assertNotIn("крупный.bin", names)
         self.assertNotIn(".tmp", names)
 

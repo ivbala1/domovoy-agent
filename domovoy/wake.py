@@ -26,7 +26,7 @@ import argparse
 import re
 import sys
 from pathlib import Path
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 from . import sync
 from .wakefail import forget_wake_failures, note_wake_failure, wake_failures  # noqa: F401
@@ -190,15 +190,26 @@ BRIEF_LIMIT = 6000
 # цепочки в боте): агент сам ставит следующую часть до предела 90 минут.
 MAX_PARTS = 3
 JOB_NAME_RE = re.compile(r"[A-Za-z0-9-]{1,60}")
-# Часть может ждать в очереди темы до 90 минут конца предыдущей. Ставить её
-# нельзя там, где она задержит запуски по таймерам: подготовку 06:30 (срок
-# старта 07:00), поиск 07:30 (08:00) и поиск днём 15:00 (15:30).
+# Часть может ждать в очереди темы конца предыдущей. Ставить её нельзя там,
+# где она задержит запуски по таймерам: подготовку 06:30 (срок старта 07:00),
+# поиск 07:30 (08:00) и поиск днём 15:00 (15:30); начать её можно только до
+# начала ближайшего такого окна (_part_deadline), за 90 минут до запуска.
 NO_PART_WINDOWS = (((5, 0), (8, 0)), ((13, 30), (15, 30)))
+PART_WAIT = timedelta(minutes=20)
 
 
 def _part_blocked(now: datetime) -> bool:
     hm = (now.hour, now.minute)
     return any(start <= hm < end for start, end in NO_PART_WINDOWS)
+
+
+def _part_deadline(now: datetime) -> float:
+    """Срок старта части: начало ближайшего окна запрета. Часть, поставленная
+    до окна, иначе ждала бы занятую тему и могла занять её к запуску по
+    таймеру (ревью 27.11.2026); не начавшуюся бот называет в личке «срок вышел»."""
+    starts = (now.replace(hour=h, minute=m, second=0, microsecond=0) + timedelta(days=d)
+              for d in (0, 1) for (h, m), _end in NO_PART_WINDOWS)
+    return min(s for s in starts if s > now).timestamp()
 
 
 def job_prompt(brief: str, name: str | None, part: int) -> str:
@@ -248,7 +259,11 @@ def _post_job(args: argparse.Namespace, workshop: tuple[int, int] | None) -> int
     if args.part > MAX_PARTS:
         print(f"domovoy.wake: частей не больше {MAX_PARTS}: остаток строкой в итоге", file=sys.stderr)
         return 1
-    if args.part > 1 and not args.force and _part_blocked(datetime.now(TZ)):
+    now = datetime.now(TZ)
+    # Часть ставится после 70-й минуты рана, ран обрывается на 90-й (workshop.md):
+    # до срока старта ей нужно PART_WAIT, иначе она истечёт в очереди (ревью 27.11.2026).
+    if args.part > 1 and not args.force and (_part_blocked(now)
+                                             or _part_deadline(now) - now.timestamp() < PART_WAIT.total_seconds()):
         print("domovoy.wake: сейчас часть задержала бы подготовку или поиск: остаток строкой в итоге",
               file=sys.stderr)
         return 1
@@ -264,6 +279,13 @@ def _post_job(args: argparse.Namespace, workshop: tuple[int, int] | None) -> int
     if args.name:
         # Ключ отсекает повтор той же части в боте: агент мог позвать дважды.
         payload["key"] = f"workshop:{args.name}:p{args.part}"
+    if args.part > 1 and not args.force:
+        del payload["expires_in"]
+        payload["expires_at"] = _part_deadline(now)
+        if args.name:
+            # Срок в ключе: часть, у которой срок вышел в очереди, ставится заново
+            # под тем же именем, а бот помнит ключ 8 суток (ревью 27.11.2026).
+            payload["key"] += f":{int(payload['expires_at'])}"
     if args.dry_run:
         print(f"[dry-run] chat={chat_id} thread={thread_id}\n{title}\n{prompt}")
         return 0

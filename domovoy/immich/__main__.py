@@ -519,15 +519,20 @@ def main(argv: list[str] | None = None) -> int:
             closed=closed, total=len(pending) + len(recheck), written=written))
         return 0
 
+    committed = diary.COMMITTED
     try:
-        return run()
+        code = run()
     finally:
         # Коммит при любом исходе: и после исключения, и когда сервер
         # недоступен, и когда в этом прогоне писать было нечего. Прошлый
         # прогон мог оборваться после записи дня и до git, а счётчик кадров
         # с тех пор совпадает, так что сам он уже ничего не запишет.
         if not dry_run:
-            print(_("immich: git: {result}").format(result=diary.commit(vault_root, 'дневник: фото из Immich')))
+            committed = diary.commit(vault_root, 'дневник: фото из Immich')
+            print(_("immich: git: {result}").format(result=diary.commit_text(committed)))
+    # Несделанный коммит это сбой юнита (ревью 27.11.2026): с кодом 0 OnFailure
+    # молчал, а ExecStartPost --ok засчитывал восстановление.
+    return code if committed in diary.COMMIT_OK else 1
 
 
 if __name__ == "__main__":

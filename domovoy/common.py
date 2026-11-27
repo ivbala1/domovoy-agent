@@ -100,6 +100,18 @@ class ConfigError(Exception):
 _SENTENCE_END = re.compile(r"[.!?…](?=\s|$)")
 
 
+def clip_block(text: str, limit: int, hint: str) -> str:
+    """Блок строк для модели не длиннее limit целыми строками, обрезку называет
+    строка «… обрезано (hint)» в конце; одна строка длиннее limit режется по
+    знакам. Срез [:N] оставлял модели обрывок строки (ревью отбора А1 27.11.2026)."""
+    if len(text) <= limit:
+        return text
+    # limit + 1: перевод строки сразу за пределом не отнимает целую строку (ревью 27.11.2026).
+    head = text[:limit + 1]
+    cut = head.rsplit("\n", 1)[0] if "\n" in head else text[:limit]
+    return _("{text}\n… обрезано ({hint})").format(text=cut, hint=hint)
+
+
 def clip(line: str, limit: int) -> str:
     """Не длиннее limit и не посреди слова: по слову с «…», а по концу предложения,
     только если он у самого предела (иначе пропал бы весь хвост с выводом). 27.11.2026

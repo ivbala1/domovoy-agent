@@ -460,6 +460,17 @@ class RebuildTests(unittest.TestCase):
         self.assertEqual(self.m.main(["--dry-run"]), 0)
         self.m.diary.commit.assert_not_called()
 
+    def test_failed_commit_fails_the_unit(self):
+        """Сбой коммита это код 1 (ревью 27.11.2026): иначе OnFailure молчит,
+        а ExecStartPost --ok засчитывает восстановление."""
+        from unittest import mock
+
+        with mock.patch.object(self.m.diary, "commit", return_value="git add не прошёл: index.lock"):
+            self.assertEqual(self.m.main([]), 1)
+        for ok in ("закоммичено", "нечего коммитить", "git в хранилище нет, коммит пропущен"):
+            with mock.patch.object(self.m.diary, "commit", return_value=ok):
+                self.assertEqual(self.m.main([]), 0)
+
     def test_complete_rebuild_adds_to_block_and_keeps_old_previews(self):
         from unittest import mock
 

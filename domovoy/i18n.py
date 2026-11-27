@@ -98,13 +98,3 @@ def N_(msgid: str) -> str:
     return msgid
 
 
-def plural(n: int, ru: tuple[str, str, str], en: tuple[str, str]) -> str:
-    """Форма слова при числе n: русские три формы, английские две."""
-    if language() != SOURCE_LANG:
-        return en[0] if abs(n) == 1 else en[1]
-    n = abs(n)
-    if n % 10 == 1 and n % 100 != 11:
-        return ru[0]
-    if 2 <= n % 10 <= 4 and not 12 <= n % 100 <= 14:
-        return ru[1]
-    return ru[2]

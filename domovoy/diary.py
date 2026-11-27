@@ -947,10 +947,14 @@ def _parse_day(raw: str, now: datetime) -> date:
     return day
 
 
-def _commit_text(result: str) -> str:
+# Ответы commit, при которых записанное не потеряно: остальное сбой.
+COMMIT_OK = (COMMITTED, NOTHING_TO_COMMIT, NO_GIT)
+
+
+def commit_text(result: str) -> str:
     """Ответ commit для показа: постоянные ответы переводятся здесь, чтобы
-    main сравнивал их по исходному тексту."""
-    return _(result) if result in (COMMITTED, NOTHING_TO_COMMIT, NO_GIT) else result
+    вызывающие сравнивали их по исходному тексту."""
+    return _(result) if result in COMMIT_OK else result
 
 
 def _after_write(vault: Path, message: str) -> None:
@@ -961,7 +965,7 @@ def _after_write(vault: Path, message: str) -> None:
         # Лента производная: никакой её сбой не меняет ответ уже сделанной
         # записи и не отменяет коммит (ревью 11.10.2026).
         print(_("⚠️ лента не пересобрана: {error}").format(error=e), file=sys.stderr)
-    print(_("git: {result}").format(result=_commit_text(commit(vault, message))))
+    print(_("git: {result}").format(result=commit_text(commit(vault, message))))
 
 
 def _warn_cards(vault: Path, people: list[str]) -> None:
@@ -1257,13 +1261,13 @@ def main(argv: list[str] | None = None, now: datetime | None = None) -> int:
             if result in (COMMITTED, NOTHING_TO_COMMIT):
                 wakefail.forget_wake_failures([VAULT_FAIL_SLOT])
             else:
-                wakefail.note_wake_failure(VAULT_FAIL_SLOT, "Ночной коммит хранилища", _commit_text(result), now)
-            print(_("git: {result}").format(result=_commit_text(result)))
+                wakefail.note_wake_failure(VAULT_FAIL_SLOT, "Ночной коммит хранилища", commit_text(result), now)
+            print(_("git: {result}").format(result=commit_text(result)))
             return OK if result in (COMMITTED, NOTHING_TO_COMMIT) else ERROR
         result = commit(vault, args.message or "дневник: правка")
-        print(_("git: {result}").format(result=_commit_text(result)))
+        print(_("git: {result}").format(result=commit_text(result)))
         # Несделанный коммит это код 1, а не 0 (ревью 11.10.2026).
-        return OK if result in (COMMITTED, NOTHING_TO_COMMIT, NO_GIT) else ERROR
+        return OK if result in COMMIT_OK else ERROR
     except BadDate as e:
         print(_("не понял дату: {error}").format(error=e), file=sys.stderr)
         return ERROR
