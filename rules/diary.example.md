@@ -76,6 +76,6 @@ built from this field. Someone who wrote or called is not "met".
 Start with `status`:
 
 - no entry for yesterday: in the morning offer in one line to tell about it;
-- "weekly summary ... MISSING": write it (a short retelling of the week);
+- "сводка недели ... НЕТ" (weekly summary missing): write it (a short retelling of the week);
 - "git: ...": uncommitted changes in the vault, run `commit`;
 - "day file unreadable": tell the owner in one line, do not fix it yourself.

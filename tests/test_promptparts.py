@@ -56,12 +56,6 @@ class SplitTests(unittest.TestCase):
         big = "ж" * (pp.SECTION_MAX_BYTES // 2 + 1)
         self.assertTrue(any("«Поиск»" in p for p in pp.problems(pp.split(doc(poisk=big)))))
 
-    def test_core_after_edit(self):
-        text = doc()
-        self.assertEqual(pp.core_after_edit(text, "Утро.", "Утро длиннее."), pp.split(text).core)
-        self.assertEqual(pp.core_after_edit(text, "## Журнал", "## Журнал!"), pp.split(text).core + 1)
-        self.assertIsNone(pp.core_after_edit(text, "нет такого", "x"))
-
 
 class GrowthTests(unittest.TestCase):
     def test_no_history(self):
@@ -90,7 +84,7 @@ class GrowthTests(unittest.TestCase):
 class LivePromptTests(unittest.TestCase):
     def test_live_prompt_layout(self):
         """Живой промт: ядро и разделы в пределах, таблица совпадает с заголовками."""
-        p = Path(__file__).resolve().parents[1] / "prompt.md"
+        p = Path(__file__).resolve().parents[1] / "rules" / "prompt.md"
         if not p.exists():
             self.skipTest("нет prompt.md")
         lay = pp.split(p.read_text(encoding="utf-8"))
@@ -99,7 +93,7 @@ class LivePromptTests(unittest.TestCase):
         self.assertEqual(pp.problems(lay), [])
 
     def _live(self) -> str:
-        p = Path(__file__).resolve().parents[1] / "prompt.md"
+        p = Path(__file__).resolve().parents[1] / "rules" / "prompt.md"
         if not p.exists():
             self.skipTest("нет prompt.md")
         return p.read_text(encoding="utf-8")
@@ -115,7 +109,7 @@ class LivePromptTests(unittest.TestCase):
     def test_live_rules_total(self):
         """Все тексты правил вместе и поправки в пределах."""
         root = Path(__file__).resolve().parents[1]
-        if not (root / "prompt.md").exists():
+        if not (root / "rules" / "prompt.md").exists():
             self.skipTest("нет prompt.md")
         self.assertEqual(pp.rules_problems(pp.rules_total(root)), [])
 
@@ -146,16 +140,17 @@ class RuleTextTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
             (root / "data").mkdir()
-            (root / "prompt.md").write_text("абв", encoding="utf-8")
-            (root / "diary.md").write_text("д", encoding="utf-8")
+            (root / "rules").mkdir()
+            (root / "rules" / "prompt.md").write_text("абв", encoding="utf-8")
+            (root / "rules" / "diary.md").write_text("д", encoding="utf-8")
             (root / "data" / "zhdet.md").write_text("# Ж\nФормат\n| x |\n", encoding="utf-8")
             (root / "data" / "popravki.md").write_text("# П\n- 2026-11-12 «x»\n", encoding="utf-8")
             parts = pp.rules_total(root)
-            self.assertEqual(parts["prompt.md"], 6)
-            self.assertEqual(parts["diary.md"], 2)
+            self.assertEqual(parts["rules/prompt.md"], 6)
+            self.assertEqual(parts["rules/diary.md"], 2)
             self.assertEqual(parts["шапки data/*.md"], len("# Ж\nФормат\n".encode()))
             self.assertEqual(parts["data/popravki.md"], len("# П\n- 2026-11-12 «x»\n".encode()))
-            self.assertEqual(pp.rules_total(root, {"diary.md": "дд"})["diary.md"], 4)
+            self.assertEqual(pp.rules_total(root, {"rules/diary.md": "дд"})["rules/diary.md"], 4)
             with unittest.mock.patch.object(pp, "RULES_MAX_BYTES", 10):
                 self.assertTrue(pp.rules_problems(parts))
 

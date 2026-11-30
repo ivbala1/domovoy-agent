@@ -26,4 +26,4 @@ include = ["domovoy", "domovoy.*"]
 namespaces = false
 
 [tool.setuptools.package-data]
-domovoy = ["*.md", "locales/*.json"]
+domovoy = ["*.md"]

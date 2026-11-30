@@ -25,7 +25,7 @@ append дописывает в конец существующего катал�
 все или ни одного. Текст сверяется с файлом под замком, поэтому устаревшее
 чтение не перетрёт чужую правку. Концы строк и права файла сохраняются.
 
-Тексты правил (`prompt.md`, `diary.md`, шапки `data/*.md`) ран бота (есть
+Тексты правил (`rules/prompt.md`, `rules/diary.md`, шапки `data/*.md`) ран бота (есть
 `CLAUDE_TG_CHAT_KEY`) не пишет: их правит настольная сессия по «ок» Ивана,
 через ревью (сессии, запущенные ботом на ПК, эту переменную не получают).
 `data/popravki.md` ран бота пишет. Запись, после которой тексты правил вместе
@@ -49,7 +49,7 @@ from .statefile import write_atomic
 
 # Что считается общими данными: те же пути, что коммитит синхронизация.
 DATA_DIRS = ("journal", "data")
-DATA_FILES = ("prompt.md", "diary.md")
+DATA_FILES = ("rules/prompt.md", "rules/diary.md")
 _BLOCK_RE = re.compile(r"^<<<<<<< old\r?\n(.*?)^=======\r?\n(.*?)^>>>>>>> new(?:\r?\n|\Z)", re.S | re.M)
 _MARKER_RE = re.compile(r"^(?:<<<<<<< old|=======|>>>>>>> new)\r?$", re.M)
 
@@ -59,8 +59,8 @@ class Refused(Exception):
 
 
 def resolve(rel: str, root: Path = REPO_ROOT) -> Path:
-    """Путь данных внутри репозитория: .md в journal/ или data/, либо prompt.md
-    и diary.md. Выход наружу и символические ссылки в любом звене отклоняются."""
+    """Путь данных внутри репозитория: .md в journal/ или data/, либо
+    rules/prompt.md и rules/diary.md. Выход наружу и символические ссылки в любом звене отклоняются."""
     root = root.resolve()
     raw = Path(rel)
     if raw.is_absolute():
@@ -71,10 +71,10 @@ def resolve(rel: str, root: Path = REPO_ROOT) -> Path:
     parts = raw.parts
     if not parts or ".." in parts:
         raise Refused(f"domovoy.data: {rel} вне репозитория Домового")
-    ok = (len(parts) == 1 and parts[0] in DATA_FILES) or (
+    ok = raw.as_posix() in DATA_FILES or (
         len(parts) >= 2 and parts[0] in DATA_DIRS and raw.suffix == ".md")
     if not ok:
-        raise Refused(f"domovoy.data: {rel} не общие данные (journal/*.md, data/*.md, prompt.md, diary.md)")
+        raise Refused(f"domovoy.data: {rel} не общие данные (journal/*.md, data/*.md, rules/prompt.md, rules/diary.md)")
     path = root
     for part in parts:
         path = path / part
@@ -176,11 +176,11 @@ def check_rules(root: Path, path: Path, current: str, new: str) -> None:
                       "по «ок» Ивана); исполни поправку сейчас и запиши её строкой в data/popravki.md; "
                       "ничего не записано")
     before, after = pp.rules_total(root), pp.rules_total(root, {rel: new})
-    if rel == "prompt.md":
+    if rel == "rules/prompt.md":
         # Новая беда раскладки отклоняется, если правка не укорачивает файл.
         fresh = set(pp.problems(pp.split(new))) - set(pp.problems(pp.split(current)))
         if fresh and len(new.encode()) >= len(current.encode()):
-            raise Refused(f"domovoy.data: prompt.md: {'; '.join(sorted(fresh))}; ничего не записано")
+            raise Refused(f"domovoy.data: rules/prompt.md: {'; '.join(sorted(fresh))}; ничего не записано")
     if pp.rules_problems(after) and sum(after.values()) > sum(before.values()):
         hint = ("исполни поправку и запиши строкой журнала «Поправка Ивана: …»" if rel == POPRAVKI
                 else "убери лишнее в той же правке или не вноси")

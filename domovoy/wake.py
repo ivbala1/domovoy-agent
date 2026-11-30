@@ -2,17 +2,16 @@
 
 Запускается таймерами domovoy-morning.timer (08:30), domovoy-evening.timer
 (20:30 по местному времени) и с 14.10.2026 domovoy-search.timer (07:30 каждый день, до 18.10.2026 в будни:
-поиск вакансий отдельным раном до утра, чтобы утро его не ждало), с 22.10.2026
-domovoy-search-day.timer (15:00 каждый день: второй проход по свежему), с 03.11.2026
-domovoy-prep.timer (06:30 каждый день: тихая подготовка утра в мастерской); дневной
+поиск вакансий отдельным раном до утра, чтобы утро его не ждало) и с 22.10.2026
+domovoy-search-day.timer (15:00 каждый день: второй проход по свежему); дневной
 слот 14:00 без таймера с 22.09.2026, только ручной запуск --midday. Модуль ничего не
 сочиняет и claude сам не зовёт: он подтягивает репозиторий (чтобы агент читал
 свежий промт), шлёт боту POST /event с wake=true, и дальше работает обычная
 Claude-сессия диалога. Правила бот подмешивает пометкой /scope этого чата,
 состояние живёт в журнале и в общей памяти, ответы Ивана продолжают ту же сессию.
 
-Единственный гейт: окно местного времени (утро 08:30-12:00, подготовка
-06:30-07:00, поиск 07:30-08:00, поиск днём 15:00-15:30, день 12:00-18:00, вечер 20:30-23:30). Persistent=true догоняет пропуск после сна ПК,
+Единственный гейт: окно местного времени (утро 08:30-12:00,
+поиск 07:30-08:00, поиск днём 15:00-15:30, день 12:00-18:00, вечер 20:30-23:30). Persistent=true догоняет пропуск после сна ПК,
 но утренний план в 15:00 неуместен, а догон до планового часа пришёл за прошлый день. Всё остальное (спросить ли ещё раз, что
 переносить, писать ли журнал) решает агент, а не программа: указание Ивана
 13.09.2026.
@@ -61,14 +60,8 @@ SEARCH_WINDOW = ((7, 30), (8, 0))
 # [15:00, 15:30): второй проход по свежему (решение Ивана 22.10.2026). Догон
 # после сна позже 15:30 молчит: свежее возьмёт поиск следующего утра.
 SEARCH_DAY_WINDOW = ((15, 0), (15, 30))
-# [06:30, 07:00): подготовка утра в мастерской (решение Ивана 03.11.2026:
-# утро перегружено, черновую работу унести в фон). Срок старта 07:00 даёт ей
-# полчаса и больше до поиска 07:30 в той же мастерской: события одной темы
-# идут по очереди, и долгая подготовка иначе съела бы поиск (ревью 03.11.2026).
-# Догон после сна позже 07:00 молчит, её пункты тогда делает само утро.
-PREP_WINDOW = ((6, 30), (7, 0))
 # Слоты, которые идут в мастерской со сроком старта (конец окна).
-_GATED = {"prep": PREP_WINDOW, "search": SEARCH_WINDOW, "search_day": SEARCH_DAY_WINDOW}
+_GATED = {"search": SEARCH_WINDOW, "search_day": SEARCH_DAY_WINDOW}
 MIDDAY_WINDOW = (12, 18)   # [12:00, 18:00): узкая проверка, план и вопросы не сюда
 EVENING_WINDOW = ((20, 30), (23, 30))  # [20:30, 23:30]
 # Сколько пробуждение ждёт замок, чтобы прочитать причину остановки идущего
@@ -78,7 +71,7 @@ STATE_WAIT_SEC = 90.0
 
 
 def window_end(now_local: datetime, slot: str) -> float:
-    """Конец окна подготовки или поиска, Unix-время: бот после него событие не стартует."""
+    """Конец окна поиска, Unix-время: бот после него событие не стартует."""
     end_h, end_m = _GATED[slot][1]
     return now_local.replace(hour=end_h, minute=end_m, second=0, microsecond=0).timestamp()
 
@@ -110,18 +103,16 @@ def build_prompt(slot: str, today: date, prompt_file: str, journal_dir: str) -> 
     alone = _("Человека за клавиатурой нет: если запись в журнал отклонена или не подтверждена, "
               "не повторяй запрос и закончи ответ.")
     # Что делать в каждом слоте, написано в промте: код называет только момент.
-    # Подготовке дневник не нужен и Ивану она не пишет; поиску дневник не нужен;
+    # Поиску дневник не нужен;
     # днём Иван не спит, поэтому поиск днём без оговорки «человека нет».
     slots = {
         "morning": (_("Утро"), (common, alone, _("Тогда скажи, что план предложен и не сохранён."))),
-        "prep": (_("Подготовка"), (base, alone)),
         "search": (_("Поиск"), (base, phone, alone)),
         "search_day": (_("Поиск днём"), (base, phone)),
         "midday": (_("День"), (common, alone)),
     }
     title, parts = slots.get(slot, (_("Вечер"), (common,)))
-    head = _("Подготовка утра") if slot == "prep" else title
-    return title, " ".join((f"{head}, {day}.",) + parts)
+    return title, " ".join((f"{title}, {day}.",) + parts)
 
 
 def app_note(today: date) -> str:
@@ -146,15 +137,17 @@ def app_note(today: date) -> str:
         days=APP_OPEN_DAYS, lines="\n".join(lines))
 
 
-def collected_note(slot: str, today: date) -> str:
+def collected_note(slot: str, today: date, dry_run: bool = False) -> str:
     """Сведения, собранные кодом для утра и вечера (аудит 11.2026, ux.md Н3, Н6).
-    Любой сбой даёт строки «не собрано», а не падение: пробуждение важнее сбора."""
+    Любой сбой даёт строки «не собрано», а не падение: пробуждение важнее сбора.
+    dry_run: сбор без записи в данные (календарь акций)."""
     if slot not in ("morning", "evening"):
         return ""
     try:
         from . import wakenotes  # личные источники, в открытой копии модуля нет
     except ImportError:
         return ""
+    wakenotes.WRITE_DATA = not dry_run
     try:
         return wakenotes.morning_note(today) if slot == "morning" else wakenotes.evening_note(today)
     except Exception as e:  # noqa: BLE001
@@ -168,10 +161,9 @@ BRIEF_LIMIT = 6000
 MAX_PARTS = 3
 JOB_NAME_RE = re.compile(r"[A-Za-z0-9-]{1,60}")
 # Часть может ждать в очереди темы конца предыдущей. Ставить её нельзя там,
-# где она задержит запуски по таймерам: подготовку 06:30 (срок старта 07:00),
-# поиск 07:30 (08:00) и поиск днём 15:00 (15:30); начать её можно только до
-# начала ближайшего такого окна (_part_deadline), за 90 минут до запуска.
-NO_PART_WINDOWS = (((5, 0), (8, 0)), ((13, 30), (15, 30)))
+# где она задержит запуски по таймерам: поиск 07:30 (срок старта 08:00) и
+# поиск днём 15:00 (15:30); начать её можно только до начала ближайшего такого окна (_part_deadline), за 90 минут до запуска.
+NO_PART_WINDOWS = (((6, 0), (8, 0)), ((13, 30), (15, 30)))
 PART_WAIT = timedelta(minutes=20)
 
 
@@ -241,7 +233,7 @@ def _post_job(args: argparse.Namespace, workshop: tuple[int, int] | None) -> int
     # до срока старта ей нужно PART_WAIT, иначе она истечёт в очереди (ревью 27.11.2026).
     if args.part > 1 and not args.force and (_part_blocked(now)
                                              or _part_deadline(now) - now.timestamp() < PART_WAIT.total_seconds()):
-        print("domovoy.wake: сейчас часть задержала бы подготовку или поиск: остаток строкой в итоге",
+        print("domovoy.wake: сейчас часть задержала бы поиск: остаток строкой в итоге",
               file=sys.stderr)
         return 1
     chat_id, thread_id = workshop
@@ -330,7 +322,7 @@ def sync_warning(stop: sync.Stop) -> str:
     if stop.kind == sync.RUNNING:
         return head + _(
             " ещё идёт, прогон не закончился за {seconds:g} с: записи с другой машины могут быть не подтянуты. Перед записью "
-            "в журнал, data/, prompt.md и diary.md проверь git status: если идёт rebase или merge или в файлах "
+            "в журнал, data/, rules/prompt.md и rules/diary.md проверь git status: если идёт rebase или merge или в файлах "
             "есть маркеры конфликта <<<<<<< и >>>>>>>, ничего не записывай. Скажи владельцу одной строкой, что "
             "синхронизация не закончилась вовремя."
         ).format(seconds=STATE_WAIT_SEC)
@@ -347,7 +339,7 @@ def sync_warning(stop: sync.Stop) -> str:
             "другой машины не подтянуты. Уже записанное не переписывай, новое дописывать можно."
         ).format(where=where) + " " + review
     return head + _(
-        " стоит: {detail}. В журнал, data/, prompt.md и diary.md ничего не записывай: там могут быть "
+        " стоит: {detail}. В журнал, data/, rules/prompt.md и rules/diary.md ничего не записывай: там могут быть "
         "маркеры конфликта, их сводит владелец."
     ).format(detail=stop.detail) + " " + review
 
@@ -356,7 +348,6 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="domovoy.wake")
     g = parser.add_mutually_exclusive_group(required=True)
     g.add_argument("--morning", action="store_const", const="morning", dest="slot")
-    g.add_argument("--prep", action="store_const", const="prep", dest="slot")
     g.add_argument("--search", action="store_const", const="search", dest="slot")
     g.add_argument("--search-day", action="store_const", const="search_day", dest="slot")
     g.add_argument("--midday", action="store_const", const="midday", dest="slot")
@@ -376,17 +367,12 @@ def main(argv: list[str] | None = None) -> int:
         chat_id, thread_id = read_target()
         # Мастерская нужна только поискам и нарядам: опечатка в её настройке
         # не должна останавливать утро и вечер.
-        workshop = read_workshop_target() if args.slot in ("prep", "search", "search_day", "job") else None
+        workshop = read_workshop_target() if args.slot in ("search", "search_day", "job") else None
     except ConfigError as e:
         print(f"domovoy.wake: {e}, выходим", file=sys.stderr)
         return 1
     if args.slot == "job":
         return _post_job(args, workshop)
-    if args.slot == "prep" and workshop is None:
-        # В личку подготовку не шлём: Ивану в 06:30 писать нечего, её пункты
-        # тогда делает утро (блок «Подготовка» скажет, что её не было).
-        print("domovoy.wake: мастерская не настроена (DOMOVOY_WORKSHOP_CHAT_ID), подготовку делает утро")
-        return 0
 
     now_local = datetime.now(TZ)
     real_today = now_local.date()
@@ -438,10 +424,6 @@ def main(argv: list[str] | None = None) -> int:
         # (опыт В1, решение Ивана 26.10.2026; бот: docs/design-2026-10-26-v1.md).
         # Старый бот поле не знает и шлёт обычные карточки.
         payload["asks"] = "deal"
-    if args.slot == "prep":
-        # Подготовка в 06:30 свежей сессией и без звука: Иван может спать.
-        payload["fresh"] = True
-        payload["silent"] = True
     if args.slot == "search":
         # Поиск в 07:30 начинает свежую сессию и идёт без звука: Иван может
         # спать, а вчерашняя сессия большая. Утро в 08:30 начнёт свою свежую
@@ -453,15 +435,15 @@ def main(argv: list[str] | None = None) -> int:
         # мастерской сессия свежая (ниже); без неё поиск идёт в дневной сессии
         # лички, не свежей: Иван днём отвечает на кнопки и вопросы.
         payload["silent"] = True
-    if args.slot in ("prep", "search", "search_day") and workshop is not None:
-        # Подготовка и оба поиска идут в мастерской (решение Ивана 22.10.2026, решение 4):
+    if args.slot in ("search", "search_day") and workshop is not None:
+        # Оба поиска идут в мастерской (решение Ивана 22.10.2026, решение 4):
         # личка свободна, утро не ждёт поиска. Сессия там всегда свежая:
         # задание по кнопке отклика самодостаточно, контекст поиска ему не нужен.
         chat_id, thread_id = workshop
         payload["chat_id"] = chat_id
         payload["fresh"] = True
         payload["prompt"] = workshop_note() + "\n\n" + payload["prompt"]
-    if args.slot in ("morning", "evening", "prep", "search", "search_day"):
+    if args.slot in ("morning", "evening", "search", "search_day"):
         # Без карточки «🔔 Домовой: Утро», «Вечер» и «Поиск»: текста у события нет,
         # пустая карточка приходила раньше ответа, первым теперь сам ответ
         # (просьба Ивана 14.10.2026). Старый бот поле не знает и шлёт карточку
@@ -470,7 +452,7 @@ def main(argv: list[str] | None = None) -> int:
     if thread_id is not None:
         payload["thread_id"] = thread_id
     if args.dry_run:
-        if note := collected_note(args.slot, today):
+        if note := collected_note(args.slot, today, dry_run=True):
             prompt = f"{prompt}\n\n{note}"
         print(f"[dry-run] chat={chat_id} thread={thread_id}\n{title}\n{prompt}")
         return 0

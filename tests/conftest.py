@@ -1,8 +1,6 @@
 """Общее для тестов: замок дневника и журнал сторожа во временном каталоге, а
 не в живом ~/.local/state/domovoy и journal/ репозитория. Сообщения по-русски,
-как в исходнике. DOMOVOY_TEST_LANG=en включает английский, но весь набор на нём
-не проходит (27.11.2026 136 падений: тесты сверяют русский текст); годится
-для отдельных файлов, которые к языку не привязаны (test_i18n, test_immich_watch)."""
+как в исходнике."""
 from __future__ import annotations
 
 import os
@@ -28,7 +26,7 @@ try:
 except ImportError:  # открытая копия без рефлексии
     reflect = None
 
-i18n.set_language(os.environ.get("DOMOVOY_TEST_LANG", "ru"))
+i18n.set_language("ru")
 
 
 @pytest.fixture(autouse=True)
@@ -82,6 +80,20 @@ def _wake_state_in_tmp(tmp_path, monkeypatch):
     """Недошедшие пробуждения (аудит 11.2026) пишутся во временный каталог."""
     from domovoy import wakefail
     monkeypatch.setattr(wakefail, "FAILED_FILE", tmp_path / "wake" / "failed.json")
+
+
+@pytest.fixture(autouse=True)
+def _razbor_state_in_tmp(tmp_path, monkeypatch):
+    """Очередь разбора сбоев не живая, и прогон тестов не выглядит прогоном
+    сторожа по таймеру (ревью 30.11.2026: тесты сторожа ставили сбои в живую
+    очередь). В открытой копии модуля нет (он часть сторожа)."""
+    try:
+        from domovoy import razbor
+    except ImportError:
+        return
+    monkeypatch.setattr(razbor, "STATE_FILE", tmp_path / "razbor" / "state.json")
+    monkeypatch.setattr(razbor, "LOG_FILE", tmp_path / "razbor" / "log.jsonl")
+    monkeypatch.delenv("SYSTEMD_EXEC_PID", raising=False)
 
 
 @pytest.fixture(autouse=True)

@@ -61,8 +61,9 @@ from .common import (REPO_ROOT, STATE_ROOT, TZ, ConfigError, bot_endpoint, load_
 from .i18n import _
 from .statefile import flock, read_json, write_json
 
-# reviews/: еженедельный разбор (domovoy.review), ревью Codex 22.10.2026.
-DATA_PATHS = ("prompt.md", "diary.md", "journal", "data", "reviews")
+# Правила по файлам, не папкой rules/: workshop.md и watch_rules.md правятся только
+# через ревью и синхронизацией не коммитятся. data/reviews/: еженедельный разбор.
+DATA_PATHS = ("rules/prompt.md", "rules/diary.md", "journal", "data")
 REMOTE = "origin"
 BRANCH = "main"
 GIT_TIMEOUT = 60

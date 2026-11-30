@@ -13,8 +13,8 @@ who keeps the household in order and grumbles when you neglect it.
 
 > **Status.** This is a personal project, published as is. It runs daily for its
 > author. Issues and discussions are read, but no response or support is
-> promised. Code comments are in Russian; messages, prompts and templates are
-> English by default (`DOMOVOY_LANG=ru` switches them to Russian).
+> promised. Code comments, messages and prompts are in Russian (since
+> 2026-11-28 there is no English translation); the templates are in English.
 
 ## The idea
 
@@ -22,7 +22,7 @@ There is almost no logic in the code. Timers only wake the agent and say what
 time of day it is; *what* is useful right now (a plan, one question, a
 reminder, a weekly review, or silence) is decided by the agent from your rules,
 the journal, your calendar and your messages. You change the assistant's
-behaviour by editing `prompt.md`, not code. Your `prompt.md`, `diary.md`,
+behaviour by editing `rules/prompt.md`, not code. Your `rules/prompt.md`, `rules/diary.md`,
 `journal/` and `data/` are your data: the sync job commits them to your
 private remote, and upstream never touches them.
 
@@ -51,7 +51,7 @@ What the code does take care of is what a model is bad at:
 ```mermaid
 flowchart LR
     T[systemd timers<br/>08:30 / 20:30] --> W[domovoy.wake]
-    W -->|git pull| R[(this repository:<br/>prompt.md, journal/, data/)]
+    W -->|git pull| R[(this repository:<br/>rules/prompt.md, journal/, data/)]
     W -->|POST /event, wake| G[Gonets]
     G -->|claude -p in your private chat| A[agent]
     A -->|reads| R
@@ -62,7 +62,7 @@ flowchart LR
 
 The agent runs in the same Claude session as your private chat with the bot,
 so your replies continue the conversation. Gonets marks the chat with a scope
-note that points to `prompt.md`.
+note that points to `rules/prompt.md`.
 
 ## Requirements
 
@@ -78,7 +78,7 @@ git clone https://github.com/ivbala1/domovoy-agent.git ~/domovoy
 cd ~/domovoy
 ./install.sh             # venv, dependencies, .env from the example, stops
 $EDITOR .env             # DOMOVOY_CHAT_ID, DOMOVOY_VAULT_DIR
-./install.sh             # again: prompt.md and diary.md from the examples, systemd units
+./install.sh             # again: rules/prompt.md and rules/diary.md from the examples, systemd units
 ```
 
 Then point the repository at your own **private** remote
@@ -88,7 +88,7 @@ pushes your journal there.
 In Telegram, in your private chat with Gonets, give the chat its rules once:
 
 ```
-/scope This is Domovoy, my personal assistant. Follow ~/domovoy/prompt.md; the journal is in ~/domovoy/journal.
+/scope This is Domovoy, my personal assistant. Follow ~/domovoy/rules/prompt.md; the journal is in ~/domovoy/journal.
 ```
 
 Wake-ups are background runs: Gonets cannot show approval cards there. Let the
@@ -110,8 +110,8 @@ Try a wake-up without waiting for the timer:
 
 | File | What it is |
 |---|---|
-| `prompt.md` | the assistant's rules: role, what to do on each wake-up, boundaries, journal format. `install.sh` copies it from `prompt.example.md`; make it yours. |
-| `diary.md` | rules for the diary (from `diary.example.md`): what goes there and how to retell |
+| `rules/prompt.md` | the assistant's rules: role, what to do on each wake-up, boundaries, journal format. `install.sh` copies it from `rules/prompt.example.md`; make it yours. |
+| `rules/diary.md` | rules for the diary (from `rules/diary.example.md`): what goes there and how to retell |
 | `journal/YYYY-MM.md` | the assistant's journal, one file per month |
 | `data/` | your tables (whatever the rules mention) |
 | `domovoy/wake.py` | wake-ups (`--morning`, `--evening`, `--midday`, `--search`, `--search-day`) |
@@ -132,11 +132,9 @@ private sources and is not published yet.
 
 ```bash
 .venv/bin/python -m pytest -q
-.venv/bin/python tools/i18n_catalog.py check
 ```
 
-Messages are written in Russian in the code and wrapped in `_()`; the English
-text lives in `domovoy/locales/en.json`.
+Messages are written in Russian in the code and wrapped in `_()`.
 
 ## License
 

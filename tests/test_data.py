@@ -71,16 +71,18 @@ class DataWriteTests(unittest.TestCase):
             self.run_cmd("edit", "data/voronka.md", "лишнее\n" + _edit("| Acme | ждём |\n", "y\n"))
 
     def test_paths_limited_to_data(self) -> None:
-        for rel in ("domovoy/wake.py", "../etc/passwd", "data/x.txt", "journal", "README.md"):
+        for rel in ("domovoy/wake.py", "../etc/passwd", "data/x.txt", "journal", "README.md",
+                    "prompt.md", "diary.md", "rules/workshop.md"):   # старые пути до раскладки 29.11.2026
             with self.subTest(rel=rel), self.assertRaises(data.Refused):
                 self.run_cmd("append", rel, "x")
         (self.root / "data" / "link.md").symlink_to(self.root / "README.md")
         with self.assertRaises(data.Refused):
             self.run_cmd("append", "data/link.md", "x")
-        # Настольная сессия: в ране бота (CLAUDE_TG_CHAT_KEY) prompt.md закрыт.
+        # Настольная сессия: в ране бота (CLAUDE_TG_CHAT_KEY) промт закрыт.
         with mock.patch.dict(os.environ):
             os.environ.pop("CLAUDE_TG_CHAT_KEY", None)
-            self.run_cmd("append", "prompt.md", "x")
+            (self.root / "rules").mkdir(exist_ok=True)
+            self.run_cmd("append", "rules/prompt.md", "x")
 
     def test_busy_lock_writes_nothing(self) -> None:
         before = self.table.read_text(encoding="utf-8")
@@ -163,7 +165,7 @@ class RulesWallTests(DataWriteTests):
 
     def test_bot_run_refused_on_rule_files(self) -> None:
         with self.bot():
-            for rel in ("prompt.md", "diary.md"):
+            for rel in ("rules/prompt.md", "rules/diary.md"):
                 with self.subTest(rel=rel), self.assertRaises(data.Refused):
                     self.run_cmd("append", rel, "новое правило")
             with self.assertRaises(data.Refused):
@@ -171,16 +173,17 @@ class RulesWallTests(DataWriteTests):
             self.run_cmd("append", "data/zhdet.md", "- ещё дело")           # строки данных можно
             self.run_cmd("edit", "data/zhdet.md", _edit("- дело\n", "- дело, снято\n"))
             self.run_cmd("append", "data/popravki.md", "- 2026-11-12 «по пятницам зал не ставь»")
-        self.assertFalse((self.root / "prompt.md").exists())
+        self.assertFalse((self.root / "rules" / "prompt.md").exists())
         self.assertIn("Формат строки.", self.zhdet.read_text(encoding="utf-8"))
 
     def test_bot_edit_same_rule_text_is_still_refused(self) -> None:
-        path = self.root / "prompt.md"
+        path = self.root / "rules" / "prompt.md"
         original = "Строка правила.\n"
+        path.parent.mkdir(exist_ok=True)
         path.write_text(original, encoding="utf-8")
         same = _edit(original, original)
         with self.bot(), self.assertRaisesRegex(data.Refused, "тексты правил"):
-            self.run_cmd("edit", "prompt.md", same)
+            self.run_cmd("edit", "rules/prompt.md", same)
         self.assertEqual(path.read_text(encoding="utf-8"), original)
 
     def test_bot_run_writes_week_goals_in_body(self) -> None:
@@ -229,10 +232,11 @@ class RulesWallTests(DataWriteTests):
     def test_total_wall_refuses_growth_allows_shrink(self) -> None:
         with mock.patch.dict(os.environ), mock.patch.object(pp, "RULES_MAX_BYTES", 200):
             os.environ.pop("CLAUDE_TG_CHAT_KEY", None)
-            (self.root / "diary.md").write_text("д" * 150, encoding="utf-8")
+            (self.root / "rules").mkdir(exist_ok=True)
+            (self.root / "rules" / "diary.md").write_text("д" * 150, encoding="utf-8")
             with self.assertRaises(data.Refused):
-                self.run_cmd("append", "diary.md", "ещё правило")
-            self.run_cmd("edit", "diary.md", _edit("д" * 150 + "\n", "д" * 10 + "\n"))
+                self.run_cmd("append", "rules/diary.md", "ещё правило")
+            self.run_cmd("edit", "rules/diary.md", _edit("д" * 150 + "\n", "д" * 10 + "\n"))
 
 
 if __name__ == "__main__":

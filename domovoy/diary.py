@@ -1261,7 +1261,7 @@ def main(argv: list[str] | None = None, now: datetime | None = None) -> int:
             if result in (COMMITTED, NOTHING_TO_COMMIT):
                 wakefail.forget_wake_failures([VAULT_FAIL_SLOT])
             else:
-                wakefail.note_wake_failure(VAULT_FAIL_SLOT, "Ночной коммит хранилища", commit_text(result), now)
+                wakefail.note_wake_failure(VAULT_FAIL_SLOT, "Снимок хранилища Obsidian", commit_text(result), now)
             print(_("git: {result}").format(result=commit_text(result)))
             return OK if result in (COMMITTED, NOTHING_TO_COMMIT) else ERROR
         result = commit(vault, args.message or "дневник: правка")

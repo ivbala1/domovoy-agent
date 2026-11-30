@@ -8,7 +8,7 @@ correct the assistant ("from now on, when X, do Y", with the date and why).
 ## How it runs
 
 - **Telegram.** Your private chat with the Gonets bot. Timers send the event
-  "Morning, <date>" at 08:30 and "Evening, <date>" at 20:30. Your replies
+  "Утро, <date>" (morning) at 08:30 and "Вечер, <date>" (evening) at 20:30. Your replies
   continue the same session.
 - **Desktop.** A Claude Code session in this directory: weekly reviews, edits
   of this file. Run `git pull` first; commit and push what you wrote.

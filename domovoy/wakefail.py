@@ -146,25 +146,24 @@ def mark_recovered(slot: str, when: datetime) -> None:
 UNITS = {
     "domovoy-morning.service": ("morning", "Утро"),
     "domovoy-evening.service": ("evening", "Вечер"),
-    "domovoy-prep.service": ("prep", "Подготовка"),
     "domovoy-search.service": ("search", "Поиск"),
     "domovoy-search-day.service": ("search_day", "Поиск днём"),
-    # Сторож цены билетов (05.11.2026): календарь цен не ответил или наряд не принят.
-    "domovoy-avia.service": ("avia", "Сторож цены билетов"),
+    # Цены билетов (05.11.2026): календарь цен не ответил или наряд не принят.
+    "domovoy-avia.service": ("avia", "Цены билетов"),
     # Яркие кометы (18.11.2026): тот же слот, что пишет сам domovoy.comets.
     "domovoy-comets.service": ("comets", "Проверка ярких комет"),
     # Ночной снимок хранилища Obsidian (20.11.2026): причина в journalctl юнита.
-    "domovoy-vault.service": ("vault", "Ночной коммит хранилища"),
+    "domovoy-vault.service": ("vault", "Снимок хранилища Obsidian"),
 }
 # Юниты, чей сбой молчал до 27.11.2026 (ревизия повторов, шаг 6): о сбое одно
 # сообщение на полосу, по удачному запуску (ExecStartPost, --ok) строка
 # «снова работает». Интервью проверяется раз в 10 минут: без полосы сторож
 # говорил бы каждый час.
 STREAK_UNITS = {
-    "domovoy-review.service": ("review", "Разбор недели"),
+    "domovoy-review.service": ("review", "Разбор недели Домового"),
     "domovoy-interview.service": ("interview", "Напоминания об интервью"),
     "domovoy-photos.service": ("photos", "Фото дня в дневник"),
-    "domovoy-reflect.service": ("reflect", "Ночная рефлексия"),
+    "domovoy-reflect.service": ("reflect", "Ночная рефлексия Домового"),
     # Поручения на время (27.11.2026): таймер раз в 10 минут, как интервью.
     "domovoy-poruch.service": ("poruch", "Поручения на время"),
     # Дела из личных чатов (27.11.2026): таймер раз в 10 минут.
@@ -172,8 +171,8 @@ STREAK_UNITS = {
     # Сторожа Immich (27.11.2026, слово Ивана «сообщать, не особенно громко»):
     # сообщение в тему «неполадки» без звука; uptime падает, когда тема Immich
     # не приняла сообщение, relay ещё и при отказе входа по ssh.
-    "domovoy-immich-uptime.service": ("immich_uptime", "Проверка доступности Immich"),
-    "domovoy-immich-relay.service": ("immich_relay", "Отчёты градуации Immich"),
+    "domovoy-immich-uptime.service": ("immich_uptime", "Immich: доступность"),
+    "domovoy-immich-relay.service": ("immich_relay", "Immich: отчёты"),
 }
 # Result юнита (systemctl show) простыми словами.
 RESULTS = {"exit-code": "завершился с ошибкой", "timeout": "не уложился в срок и остановлен",

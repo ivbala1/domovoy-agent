@@ -17,9 +17,9 @@ if [ ! -f "$REPO/.env" ]; then
     exit 1
 fi
 chmod 600 "$REPO/.env"
-mkdir -p "$REPO/journal" "$REPO/data"
-[ -f "$REPO/prompt.md" ] || cp "$REPO/prompt.example.md" "$REPO/prompt.md"
-[ -f "$REPO/diary.md" ] || cp "$REPO/diary.example.md" "$REPO/diary.md"
+mkdir -p "$REPO/journal" "$REPO/data" "$REPO/rules"
+[ -f "$REPO/rules/prompt.md" ] || cp "$REPO/rules/prompt.example.md" "$REPO/rules/prompt.md"
+[ -f "$REPO/rules/diary.md" ] || cp "$REPO/rules/diary.example.md" "$REPO/rules/diary.md"
 
 echo "-> systemd user units"
 unit_dir="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"

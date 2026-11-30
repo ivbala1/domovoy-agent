@@ -25,13 +25,13 @@ from .i18n import N_, _, env_file_value
 from .proc import run as proc_run
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-PROMPT_FILE = REPO_ROOT / "prompt.md"
+PROMPT_FILE = REPO_ROOT / "rules" / "prompt.md"
 JOURNAL_DIR = REPO_ROOT / "journal"
 # Правила дневника отдельным коротким файлом: его называет каждое пробуждение,
 # иначе раздел в большом промте забывается первым.
-DIARY_RULES_FILE = REPO_ROOT / "diary.md"
+DIARY_RULES_FILE = REPO_ROOT / "rules" / "diary.md"
 # Паспорт мастерской: правила долгой работы в своей теме (проект 22.10.2026).
-WORKSHOP_FILE = REPO_ROOT / "workshop.md"
+WORKSHOP_FILE = REPO_ROOT / "rules" / "workshop.md"
 CONTACTS_FILE = REPO_ROOT / "data" / "voronka.md"
 # Состояние машины (момент последней проверки сторожа, замок синхронизации)
 # живёт вне репозитория: в git ему не место, и сессия claude сторожа не должна
@@ -227,7 +227,7 @@ def fault_target(chat_id: int, thread_id: int | None, text: str) -> tuple[int, i
 
 
 def workshop_note() -> str:
-    """Начало события мастерской: наряд из лички, подготовка, поиск, поручение."""
+    """Начало события мастерской: наряд из лички, поиск, поручение."""
     return _("Ты в мастерской Домового: сначала прочитай {workshop_file} (правила мастерской, "
              "модели субагентов), из {prompt_file} ядро и нужные наряду разделы.").format(
         workshop_file=WORKSHOP_FILE, prompt_file=PROMPT_FILE)

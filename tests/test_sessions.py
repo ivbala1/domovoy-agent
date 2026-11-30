@@ -256,7 +256,7 @@ class FilterTests(Projects):
         self.assertFalse(sessions.is_wake_event(f"```\n{watcher}\n```"))
 
     def test_workshop_events_are_machine_replies(self):
-        """Мастерская: подготовка и поиск (вступление перед заголовком), наряд
+        """Мастерская: поиск (вступление перед заголовком), наряд
         и поручение (метки промта нет), поручение в теме; тексты из самого кода.
         Выпадает только событие, ответ Ивана в той же сессии остаётся."""
         try:
@@ -266,7 +266,7 @@ class FilterTests(Projects):
         from domovoy import wake as wakemod
         from domovoy.common import workshop_note
         texts = {}
-        for slot in ("prep", "search", "search_day"):
+        for slot in ("search", "search_day"):
             texts[slot] = workshop_note() + "\n\n" + wakemod.build_prompt(slot, DAY, "/x/prompt.md", "/x/journal")[1]
         texts["job"] = f"[Наряд мастерской] {workshop_note()}\n\nНаряд:\nотклик в компанию карточкой на ✅"
         occ = datetime(2026, 10, 4, 10, 0, tzinfo=TZ)
@@ -280,7 +280,7 @@ class FilterTests(Projects):
             with self.subTest(name=name):
                 self.assertTrue(sessions.is_machine_reply(text))
                 self.assertFalse(sessions.is_wake_event(text))
-        self.write([user(at(6, 30), texts["prep"], entrypoint="sdk-cli")], name="prep")
+        self.write([user(at(7, 30), texts["search"], entrypoint="sdk-cli")], name="search")
         self.write([user(at(9), texts["job"], entrypoint="sdk-cli"),
                     user(at(9, 40), "а сколько они должны платить, 13 или 30?", entrypoint="sdk-cli")], name="job")
         self.write([user(at(10), texts["poruch_topic"], entrypoint="sdk-cli"),
@@ -301,7 +301,7 @@ class FilterTests(Projects):
         from domovoy import sync as syncmod
         from domovoy import wake as wakemod
         from domovoy.common import workshop_note
-        body = workshop_note() + "\n\n" + wakemod.build_prompt("prep", DAY, "/x/prompt.md", "/x/journal")[1]
+        body = workshop_note() + "\n\n" + wakemod.build_prompt("search", DAY, "/x/prompt.md", "/x/journal")[1]
         for stop in (syncmod.Stop(syncmod.RUNNING), syncmod.Stop(syncmod.DIVERGED, "journal/2026-10.md")):
             with self.subTest(kind=stop.kind):
                 self.assertTrue(sessions.is_machine_reply(f"{wakemod.sync_warning(stop)}\n\n{body}"))

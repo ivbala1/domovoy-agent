@@ -30,8 +30,9 @@ _DASHES = re.compile("[\u2013\u2014]")
 _ROW = re.compile(r"[^ |\n]+ \| ")              # строка данных «ключ | …» без ведущей черты
 _KEY = re.compile(r"[^\s|#`-][^:|`\n]{0,30}: \S+\s*$")   # строка данных «ключ: значение»
 
-# Тексты правил кроме prompt.md: целые файлы, затем шапки data/*.md.
-RULE_FILES = ("data/popravki.md", "workshop.md", "diary.md", "domovoy/watch_rules.md")
+# Промт и тексты правил кроме него: целые файлы, затем шапки data/*.md.
+PROMPT_REL = "rules/prompt.md"
+RULE_FILES = ("data/popravki.md", "rules/workshop.md", "rules/diary.md", "rules/watch_rules.md")
 # Тексты событий для модели: функции, чьи строки уходят в событие, или (None)
 # все строки в _() модуля.
 EVENT_FUNCS = {"domovoy/wake.py": ("build_prompt", "app_note", "sync_warning", "job_prompt"),
@@ -125,14 +126,6 @@ def kb(n: int) -> str:
     return f"{n / 1024:.1f}"
 
 
-def core_after_edit(text: str, old: str, new: str) -> int | None:
-    """Размер ядра после замены old на new; None, если old нет или раскладки нет."""
-    if not old or old not in text:
-        return None
-    lay = split(text.replace(old, new, 1))
-    return lay.core if lay else None
-
-
 def data_header(text: str) -> str:
     """Шапка таблицы data/*.md: от заголовка «# » до первой строки данных
     («|», «## » или «- »). Файл без заголовка шапки не имеет."""
@@ -184,7 +177,7 @@ def rules_total(root: Path, override: dict[str, str] | None = None) -> dict[str,
         with p.open(encoding="utf-8", newline="") as f:     # концы строк как у записи
             return f.read()
 
-    parts = {"prompt.md": len(read("prompt.md").encode("utf-8"))}
+    parts = {PROMPT_REL: len(read(PROMPT_REL).encode("utf-8"))}
     for rel in RULE_FILES:
         parts[rel] = len(read(rel).encode("utf-8"))
     names = {f"data/{p.name}" for p in (root / "data").glob("*.md")} | {k for k in override if k.startswith("data/")}

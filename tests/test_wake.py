@@ -29,7 +29,7 @@ BASE_ENV = {"PATH": os.environ.get("PATH", "")}
 def _no_live_collection(monkeypatch):
     """Сбор сведений для утра и вечера ходит в сеть и в боевые данные: в этих
     тестах он заглушен, его проверяет tests/test_wakenotes.py."""
-    monkeypatch.setattr(wake, "collected_note", lambda slot, today: "")
+    monkeypatch.setattr(wake, "collected_note", lambda slot, today, dry_run=False: "")
 
 
 def _at(h: int, m: int = 0) -> datetime:
@@ -55,15 +55,6 @@ class WindowTests(unittest.TestCase):
         self.assertFalse(wake.in_window(_at(8, 0), "search"))
         self.assertFalse(wake.in_window(_at(6, 0), "search"))
         self.assertFalse(wake.in_window(_at(9, 0), "search"))
-
-    def test_prep_window(self):
-        """Подготовка только 06:30-07:00: до поиска 07:30 полчаса, поздний догон молчит."""
-        self.assertTrue(wake.in_window(_at(6, 30), "prep"))
-        self.assertTrue(wake.in_window(_at(6, 59), "prep"))
-        self.assertFalse(wake.in_window(_at(6, 29), "prep"))
-        self.assertFalse(wake.in_window(_at(7, 0), "prep"))
-        self.assertFalse(wake.in_window(_at(7, 30), "prep"))
-        self.assertFalse(wake.in_window(_at(8, 30), "prep"))
 
     def test_search_day_window(self):
         """Поиск днём только 15:00-15:30, поздний догон молчит."""
@@ -560,8 +551,6 @@ class WindowEndTests(unittest.TestCase):
         self.assertEqual(wake.window_end(at, "search"), datetime(2026, 10, 23, 8, 0, tzinfo=wake.TZ).timestamp())
         self.assertEqual(wake.window_end(at.replace(hour=15), "search_day"),
                          datetime(2026, 10, 23, 15, 30, tzinfo=wake.TZ).timestamp())
-        self.assertEqual(wake.window_end(at.replace(hour=6, minute=35), "prep"),
-                         datetime(2026, 10, 23, 7, 0, tzinfo=wake.TZ).timestamp())
 
 
 class WorkshopWakeTests(unittest.TestCase):
@@ -607,7 +596,7 @@ class WorkshopWakeTests(unittest.TestCase):
 
     def test_job_parts(self):
         """Части наряда (решение Ивана 26.11.2026): ключ от повтора, не больше
-        трёх частей, продолжение не задерживает подготовку и поиски."""
+        трёх частей, продолжение не задерживает поиски."""
         ws = {"DOMOVOY_WORKSHOP_CHAT_ID": "-100", "DOMOVOY_WORKSHOP_THREAD_ID": "77"}
         with tempfile.TemporaryDirectory() as d:
             brief = Path(d) / "job.md"
@@ -636,7 +625,7 @@ class WorkshopWakeTests(unittest.TestCase):
                     code, post = self._run(["--job", "--brief-file", str(brief), *argv], **ws)
                     self.assertEqual(code, 1)
                     post.assert_not_called()
-                for h, m in ((5, 0), (7, 59), (14, 0)):
+                for h, m in ((6, 0), (7, 59), (14, 0)):
                     dt.now.return_value = _at(h, m)
                     code, post = self._run(["--job", "--brief-file", str(brief), "--name", "mail-1", "--part", "2"], **ws)
                     self.assertEqual(code, 1)
@@ -644,9 +633,9 @@ class WorkshopWakeTests(unittest.TestCase):
                 code, post = self._run(["--job", "--brief-file", str(brief), "--name", "mail-1"], **ws)
                 self.assertEqual((code, post.call_args.args[2]["key"]), (0, "workshop:mail-1:p1"))
                 self.assertEqual(post.call_args.args[2]["expires_in"], 24 * 3600)
-                dt.now.return_value = _at(15, 30)       # после дневного окна: до 05:00 завтра
+                dt.now.return_value = _at(15, 30)       # после дневного окна: до 06:00 завтра
                 code, post = self._run(["--job", "--brief-file", str(brief), "--name", "mail-1", "--part", "2"], **ws)
-                self.assertEqual(post.call_args.args[2]["expires_at"], (_at(5, 0) + timedelta(days=1)).timestamp())
+                self.assertEqual(post.call_args.args[2]["expires_at"], (_at(6, 0) + timedelta(days=1)).timestamp())
                 dt.now.return_value = _at(13, 15)       # до срока 15 минут: часть истекла бы в очереди
                 code, post = self._run(["--job", "--brief-file", str(brief), "--name", "mail-1", "--part", "2"], **ws)
                 self.assertEqual(code, 1)
@@ -655,36 +644,6 @@ class WorkshopWakeTests(unittest.TestCase):
                 code, post = self._run(["--job", "--brief-file", str(brief), "--name", "mail-1", "--part", "2",
                                         "--force"], **ws)
                 self.assertEqual((code, post.call_args.args[2]["expires_in"]), (0, 24 * 3600))
-
-    def test_prep_goes_to_workshop_quiet_with_deadline(self):
-        """Подготовка 06:30 (решение Ивана 03.11.2026): мастерская, свежая сессия,
-        без звука и карточки, срок старта 07:00, чтобы не задержать поиск 07:30."""
-        with patch.object(wake, "datetime") as dt:
-            dt.now.return_value = _at(6, 30)
-            code, post = self._run(["--prep"], DOMOVOY_WORKSHOP_CHAT_ID="-100", DOMOVOY_WORKSHOP_THREAD_ID="77")
-        payload = post.call_args.args[2]
-        self.assertEqual(code, 0)
-        self.assertEqual((payload["chat_id"], payload["thread_id"], payload["title"]), (-100, 77, "Подготовка"))
-        self.assertIs(payload["fresh"], True)
-        self.assertIs(payload["silent"], True)
-        self.assertIs(payload["notice"], False)
-        self.assertEqual(payload["expires_at"], _at(7, 0).timestamp())
-        self.assertNotIn("абзац", payload["prompt"])
-        self.assertIn("workshop.md", payload["prompt"])
-        self.assertIsNotNone(post.call_args.kwargs["still_wanted"])
-
-    def test_prep_without_workshop_stays_silent(self):
-        """Без мастерской подготовку в личку не шлём: её пункты делает утро."""
-        code, post = self._run(["--prep", "--force"])
-        self.assertEqual(code, 0)
-        post.assert_not_called()
-
-    def test_prep_outside_window_is_silent(self):
-        with patch.object(wake, "datetime") as dt:
-            dt.now.return_value = _at(7, 5)
-            code, post = self._run(["--prep"], DOMOVOY_WORKSHOP_CHAT_ID="-100", DOMOVOY_WORKSHOP_THREAD_ID="77")
-        self.assertEqual(code, 0)
-        post.assert_not_called()
 
     def test_half_configured_workshop_is_error(self):
         code, post = self._run(["--search-day", "--force"], DOMOVOY_WORKSHOP_CHAT_ID="-100")
